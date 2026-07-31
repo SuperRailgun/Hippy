@@ -1,0 +1,57 @@
+{
+  "name": "@hippy/vite-plugin",
+  "version": "3.3.8",
+  "private": true,
+  "description": "Build Hippy native business bundles with Vite",
+  "author": "OpenHippy Team",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./dev": {
+      "types": "./dist/dev/index.d.ts",
+      "default": "./dist/dev/index.js"
+    },
+    "./presets": {
+      "types": "./dist/presets/index.d.ts",
+      "default": "./dist/presets/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "keywords": [
+    "hippy",
+    "vite",
+    "rolldown",
+    "bundler"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test \"test/**/*.test.ts\""
+  },
+  "peerDependencies": {
+    "vite": "^8.0.0"
+  },
+  "dependencies": {
+    "@ampproject/remapping": "^2.3.0",
+    "magic-string": "^0.30.17"
+  },
+  "devDependencies": {
+    "@hippy/vue-next-style-parser": "file:../hippy-vue-next-style-parser",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.2",
+    "vite": "^8.2.0",
+    "ws": "^8.18.0"
+  }
+}
