@@ -6,7 +6,8 @@ in `scripts/`. Nothing about the webpack path changes, so the two can be compare
 ```bash
 npm run vite:build      # vendor + index + child bundles for android, ios, ohos -> dist-vite/
 npm run vite:verify     # run every built bundle through an emulated Hippy engine
-npm run vite:dev        # serve and watch, with live reload on the device
+npm run vite:dev        # serve and watch, reloading the app on change
+npm run vite:dev:hmr    # same, but patching changed modules in place
 ```
 
 The machinery lives in [`@hippy/vite-plugin`](../../../../packages/hippy-vite-plugin); its README
@@ -108,9 +109,12 @@ node ./scripts/vite/verify-sourcemap.mjs dist-vite/android/index.android.js
 and holds a WebSocket the device reconnects to. On a source change it rebuilds (~130 ms) and, if the
 output actually changed, tells the app to reload.
 
+`npm run vite:dev:hmr` uses the `rolldown-hmr` strategy instead: an edit produces a patch for just
+the changed module, pushed over the same socket and applied in place, so app state survives. That
+path bypasses Vite and drives Rolldown's dev engine directly — see the package README for why, and
+for what it costs.
+
 Point the device at `http://<host>:38989/index.bundle`. `@hippy/debug-server-next`'s `hippy-debug`
 mode — bundle serving plus the Chrome DevTools Protocol bridge — is bundler-agnostic and can serve
 this output instead if you want the debugger. Its `hippy-dev` mode cannot: it drives a webpack
 compiler directly.
-
-Hot module replacement is not available; see the package README for why and what would unblock it.

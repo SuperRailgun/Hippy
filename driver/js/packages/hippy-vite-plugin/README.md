@@ -5,14 +5,20 @@ Build Hippy native business bundles with Vite 8 instead of webpack.
 > Status: evaluation. The package is `private` and not published; it is consumed from the repo by
 > `driver/js/examples/hippy-react-demo`.
 
-```js
-// hippy.config.mjs
+Written in TypeScript; `npm run build` emits `dist/` with declarations.
+
+```ts
+// hippy.config.ts
+import type { HippyOptions } from '@hippy/vite-plugin';
+
 export default {
   root: import.meta.dirname,
   framework: 'react',          // 'react' | 'vue' | 'vue-next'
   entry: 'src/main.js',
   platforms: ['android', 'ios', 'ohos'],
-};
+  // Extract modules the business bundle and its child bundles both use.
+  split: { modules: ['src/shared/util.ts'] },
+} satisfies HippyOptions;
 ```
 
 ```js
@@ -25,7 +31,12 @@ await buildHippy(config);
 ```js
 import { createHippyDevServer } from '@hippy/vite-plugin/dev';
 
-const server = await createHippyDevServer({ ...config, platform: 'android', port: 38989 });
+const server = await createHippyDevServer({
+  ...config,
+  platform: 'android',
+  port: 38989,
+  strategy: 'rolldown-hmr',   // or 'live-reload'
+});
 await server.rebuild({ initial: true });
 server.watch();
 ```
@@ -97,13 +108,33 @@ Parsing uses `@hippy/vue-next-style-parser` — the same parser the runtime uses
 runtime cannot disagree about a selector or a colour. Note that this parser resolves `px` at build
 time (`width: 100px` becomes `100`).
 
-### Child bundles
+### Child bundles and splitting
 
 Rolldown emits only `es`, `cjs`, `iife` and `umd`. Of those only `es` and `cjs` support code
 splitting, and neither is loadable by the engines; there is no `system` or `amd` output to fall back
 on. So each dynamic import becomes its own IIFE bundle that publishes its namespace on a global
 registry, fetched through `global.dynamicLoad`. `webpackChunkName` and `customChunkPath` magic
 comments still drive naming, so application sources need no edits.
+
+Standalone child bundles would normally mean a module used by both the business bundle and a child
+gets compiled into each. `split` removes that duplication by generalising the vendor mechanism:
+vendor sharing declares a bare specifier `external` and maps it to a registry slot, and Rolldown
+applies the same matching to absolute module paths, so an arbitrary project module can be shared the
+same way.
+
+```ts
+split: { modules: ['src/shared/util.ts'] }
+```
+
+builds `shared.<platform>.js` before the business bundle, and both it and every child bundle read
+from `hippyShared` instead of carrying their own copy. Modules are published under their
+project-relative path, so no absolute path is baked into the output.
+
+The set is declared rather than inferred. Inferring it would mean building twice -- once to discover
+the overlap, once to act on it -- and the split would shift whenever an unrelated import changed,
+which is the churn that made webpack's DLL manifest awkward to live with.
+
+Load order is vendor, shared, business, then children on demand.
 
 ### Platform quirks encoded in the package
 
@@ -133,31 +164,51 @@ mapping after it on that line would point five columns short.
 
 ## HMR
 
-**Live reload works; module-level HMR does not, and cannot yet.**
+Two dev strategies, chosen with `strategy`:
 
-The dev server speaks the `{type, data}` message shape `@hippy/debug-server-next` already uses with
-webpack-dev-server (`invalid` / `hash` / `ok` / `still-ok` / `errors`), and the injected client
-reloads with `Hippy.bridge.callNative('DevMenu', 'reload')` — the same call
+| | `live-reload` (default) | `rolldown-hmr` |
+| --- | --- | --- |
+| on change | rebuilds, restarts the app | patches the changed module in place |
+| state | lost | kept |
+| built by | Vite | Rolldown directly |
+| output | same as production | registry-based dev bundle |
+
+Both speak the `{type, data}` message shape `@hippy/debug-server-next` already uses with
+webpack-dev-server (`invalid` / `hash` / `ok` / `still-ok` / `errors`), plus `hmr:patch` and
+`hmr:reload`. Reloading is `Hippy.bridge.callNative('DevMenu', 'reload')` -- the same call
 `webpack-dev-server/client-src/utils/apply-reload.js` makes, and the only reload primitive native
-offers. Rebuilds are hashed, so an edit that does not change the bundle reports `still-ok` instead of
-restarting the app.
+offers.
 
-True HMR is blocked upstream. webpack can hot-swap a module because its output keeps a runtime module
-registry (`__webpack_require__` over `installedModules`), so replacing one factory and re-running it
-is meaningful. Rolldown scope-hoists a bundle into a single flat scope — there is nothing to replace.
+### How module-level HMR is possible
 
-Rolldown does ship the right foundation: `rolldown/experimental` exports `dev()` / `DevEngine`, with a
-`DevRuntime` module registry and an update shape of
-`{type: 'Patch', code, sourcemap, changedIds, seq} | {type: 'FullReload'} | {type: 'Noop'}`, plus
-client bookkeeping (`registerClient`, `notifyPayloadDelivered`). Driving it against this project's
-entry does build and does fire `onHmrUpdates` on a file change. But as of rolldown 1.2.1 the emitted
-bundle contains no dev runtime for either `iife` or `es` output, and every update comes back
-`{type: 'Noop'}` — the pipeline is plumbed but not reachable from the public API.
+Vite's build output is scope-hoisted into one flat scope, so there is no module to replace at
+runtime, and Vite exposes no way to reach the dev engine underneath. `rolldown/experimental`'s
+`dev()` does, so the HMR path bypasses Vite and passes the Hippy plugins to Rolldown directly. The
+trade is that Vite's own pipeline -- its CSS plugin, its asset handling -- does not run on that
+path, so it is development-only; production still builds through Vite.
 
-When that lands, it slots in as another entry in `src/dev/strategies.js` beside `live-reload`;
-the transport, the client and the file serving do not have to change. What would still need building
-on top of it is delivery of a patch over the socket instead of a file, and a react-refresh
-equivalent (`rolldown/experimental` already exports `viteReactRefreshWrapperPlugin`).
+Three things had to line up:
+
+1. **`experimental.devMode`** makes Rolldown emit a bundle whose modules are registered with a
+   runtime object rather than hoisted. Undocumented, and the switch that makes any of this work.
+2. **`devMode.implement`** takes the runtime as source text. The default one is browser-only --
+   `document.createElement('script')`, `crypto.randomUUID()`, `location.reload()`, a hardcoded
+   `ws://localhost:3000` -- so `src/dev/hippy-runtime.ts` keeps Rolldown's module-graph half and
+   replaces only the transport.
+3. **The client id.** The engine keys its record of what each client already has on an id supplied
+   through `registerClient`. The default runtime invents a UUID the server never learns, so the
+   engine treats every client as unknown and returns `{type: 'Noop'}` — which is what makes this
+   look impossible from the outside. Owning the runtime means owning the id.
+
+A patch is a classic script calling `__rolldown_runtime__.registerGraph(...)` and
+`registerFactory(...)`, so the device applies it with an indirect `eval`, in the global scope where
+the runtime lives. If that throws, the client falls back to a full reload.
+
+### Still missing
+
+React Fast Refresh. `import.meta.hot.accept` is wired, so a module that accepts its own updates is
+re-executed, but React component state is only preserved with a refresh boundary. Rolldown exports
+`viteReactRefreshWrapperPlugin`, which is the likely path.
 
 ## Options
 
@@ -177,26 +228,41 @@ equivalent (`rolldown/experimental` already exports `viteReactRefreshWrapperPlug
 | `css` | from preset | `true`, `false`, or `{ filter, transformCss }` |
 | `postcss` | — | passed through to Vite |
 | `plugins` | `[]` | extra Vite plugins |
+| `split` | — | `{ modules, globalName? }`; extract modules shared with child bundles |
 | `sourcemap` / `minify` | by mode | |
 | `configure` | — | last-chance hook over the generated Vite config |
+
+Dev server only:
+
+| option | default | notes |
+| --- | --- | --- |
+| `strategy` | `live-reload` | or `rolldown-hmr` |
+| `host` / `port` | `127.0.0.1` / `38989` | |
+| `platform` | `android` | one platform per server |
 
 ## Tests
 
 ```bash
-npm test
+npm test          # node:test, running the TypeScript sources through Node's type stripping
+npm run typecheck
+npm run build     # emits dist/ with declarations
 ```
 
-Covers the CSS compilation against the real parser, the Vue template transforms, the platform target
-and asset policy, an end-to-end build evaluated in a Hippy-shaped `vm` context, and the dev server
-driven over a real WebSocket.
+27 tests covering CSS compilation against the real parser, the Vue template transforms, the platform
+target and asset policy, an end-to-end build evaluated in a Hippy-shaped `vm` context, the dev
+server driven over a real WebSocket, splitting (that the shared module lands in exactly one bundle
+and that the pieces still link at runtime), and HMR (that an edit produces a patch naming the changed
+module, carrying the new code, and shaped as a classic script).
 
 ## Not covered
 
+- React Fast Refresh on the HMR path; see above.
 - `.vue` single-file components for `@hippy/vue` (Vue 2). `@hippy/vue-loader` is a webpack loader
   with no Vite equivalent; the `vue` preset covers render-function and plain-JS entries.
 - Hermes `.hbc` compilation. It is a post-build step over the finished JS and does not depend on the
   bundler, but it is not wired up here.
 - Vite 8 requires Node `^20.19.0 || >=22.12.0`, while `frontend_build_tests.yml` still runs Node 16
   and 17.
-- Application modules shared between the business bundle and a child bundle are duplicated; only
-  `vendor` packages are shared across bundles.
+- `experimental.devMode` is undocumented and unstable. The HMR strategy checks the runtime's shape
+  on load and fails with an explicit message if Rolldown changes it, rather than emitting a bundle
+  that breaks on device.
