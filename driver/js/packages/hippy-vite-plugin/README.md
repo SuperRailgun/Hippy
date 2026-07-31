@@ -170,32 +170,38 @@ mapping after it on that line would point five columns short.
 
 ## Development, and HMR
 
-`hippy()` makes an unmodified Vite dev server serve a device. There is no separate bundler and no
-watch-and-rebuild loop: the device behaves like a browser that happens to have no ESM.
+`hippy()` makes an unmodified Vite 8.1+ dev server serve a device. By default it turns on Vite's
+experimental **bundled-dev** mode (`experimental.bundledDev` / `--experimental-bundle`): Rolldown
+pre-bundles the app into memory, and the device fetches one entry chunk (plus lazy async chunks)
+instead of one HTTP request per source module.
 
 1. It fetches **`/index.bundle`** once. That is the entire native-side payload: a `System.register`
-   loader, the two style globals, and a registration that starts the app.
-2. Everything else arrives **one module per request**, fetched with `global.dynamicLoad` — the same
-   native primitive child bundles use. The engine evaluates each response itself, so nothing here
-   depends on `eval` being available.
-3. On an edit Vite sends its usual HMR payload, and the changed module is re-imported in place.
+   loader, the style globals, browser shims the inlined Vite client needs, and a registration that
+   starts the app.
+2. The entry URL is the bundled chunk (`/assets/<entry>.js`). Each served `.js` payload is rewritten
+   to `System.register` on the way out; stylesheets are compiled to the Hippy rule AST during the
+   Rolldown pass. The engine evaluates each response itself, so nothing here depends on `eval`
+   being available.
+3. On an edit Vite sends a `bundled-dev-update` payload; the inlined client applies the patch in
+   place (or asks `DevMenu.reload` when a full refresh is required).
 
-Because the server is stock Vite, so is everything built on it: the module graph, `import.meta.hot`,
-and `@vitejs/plugin-vue`'s SFC hot reload, which keeps component state across an edit. The client in
-`serve/client.ts` speaks Vite's own `vite-hmr` protocol; only three things differ from the browser —
-re-importing goes through `System.import`, a full reload is `Hippy.bridge.callNative('DevMenu',
-'reload')` (the only reload native offers), and the socket waits for the `WebSocket` that Hippy's
-framework JS installs.
+Pass `bundledDev: false` to `hippy()` to fall back to the unbundled per-module pipeline (each
+transformed module is SystemJS-encoded by wrapping `vite:import-analysis`).
+
+Because the server is stock Vite, so is everything built on it: the Rolldown graph, `import.meta.hot`,
+and `@vitejs/plugin-vue`'s SFC hot reload. The unbundled client in `serve/client.ts` is still used
+when `bundledDev: false`; bundled mode ships Vite's own client with Hippy adaptations for
+`WebSocket`, styles, and `DevMenu` reload.
 
 ### The one piece of Vite internals
 
-Modules are rewritten on their way out: `/@vite/client` is redirected, stylesheets are compiled to
-the rule AST, and the result is converted to `System.register`. That has to happen after
-`vite:import-analysis`, which is what rewrites bare specifiers to their served URLs and injects
-`import.meta.hot`. Vite appends that plugin after every user plugin, so `enforce: 'post'` is not late
-enough and no hook is — its `transform` is wrapped in place instead. Its absence is checked at
-startup, so a Vite upgrade that moves it fails loudly rather than shipping ESM to an engine that
-cannot parse it.
+Under unbundled mode, modules are rewritten on their way out: `/@vite/client` is redirected,
+stylesheets are compiled to the rule AST, and the result is converted to `System.register`. That
+has to happen after `vite:import-analysis`. Vite appends that plugin after every user plugin, so
+`enforce: 'post'` is not late enough — its `transform` is wrapped in place instead.
+
+Under bundled mode that wrap is skipped (it would SystemJS-encode modules *before* Rolldown
+bundles them). Conversion happens when memory files are served instead.
 
 ### Duplicated singletons
 
@@ -246,6 +252,7 @@ wired on neither path yet.
 | `bundlePath` | `/index.bundle` | where the device fetches the bootstrap |
 | `baseUrl` | request `Host` | origin the device uses for module URLs |
 | `platform` | `android` | overridden by `?platform=` on the bootstrap URL |
+| `bundledDev` | `true` | Vite `experimental.bundledDev`; set `false` for per-module serve |
 | `build` | — | options passed to `hippyBuild` |
 
 `createHippyDevServer` only:

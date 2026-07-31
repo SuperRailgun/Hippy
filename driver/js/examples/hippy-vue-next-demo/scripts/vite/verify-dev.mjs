@@ -123,7 +123,8 @@ function createDevice(origin) {
     warn: (...args) => record.logs.push(args.join(' ')),
     info: (...args) => record.logs.push(args.join(' ')),
     error: (...args) => record.errors.push(args.map(String).join(' ')),
-    debug: () => {},
+    // Vite's bundled-dev client reports HMR on debug; keep it so the verify can see patches.
+    debug: (...args) => record.logs.push(args.join(' ')),
   };
   context.setTimeout = setTimeout;
   context.clearTimeout = clearTimeout;
@@ -132,6 +133,21 @@ function createDevice(origin) {
   context.requestIdleCallback = cb => setTimeout(() => cb({ timeRemaining: () => 10 }), 0);
   context.cancelIdleCallback = clearTimeout;
   context.fetch = fetch;
+  // Vite's bundled-dev client and a few app helpers construct absolute URLs; Node's URL stands in.
+  context.URL = URL;
+  context.URLSearchParams = URLSearchParams;
+  // vue-router's browser history helpers touch these; Hippy's own history package no-ops them.
+  context.history = {
+    state: null,
+    pushState() {},
+    replaceState() {},
+    go() {},
+    back() {},
+    forward() {},
+  };
+  context.addEventListener = () => {};
+  context.removeEventListener = () => {};
+  context.window = context;
   // Hippy installs a WebSocket implementation from its framework JS; Node's own stands in.
   context.WebSocket = WebSocket;
   context.Hippy = {};
@@ -291,20 +307,22 @@ try {
   // --- HMR -----------------------------------------------------------------
   // Bundled-dev mode ships Vite's own client inside the entry chunk. After connect it speaks
   // `bundled-dev-update` and either patches in place or asks DevMenu to reload.
+  const connected = await until(() => device.record.logs.some(line => /\[vite\] connected/.test(line)));
+  step('bundled-dev client connected to the HMR socket', connected);
+
   const before = device.record.logs.length;
   const beforeNative = device.record.nativeCalls.length;
   fs.writeFileSync(editedFile, originalSource.replace('按钮和状态绑定', '按钮和状态绑定 (edited)'));
 
-  const hotOrReload = await until(() => {
-    const logs = device.record.logs.slice(before);
-    const natives = device.record.nativeCalls.slice(beforeNative);
-    return logs.some(line => /hot updated|full reload|page reload|hmr/i.test(line))
-      || natives.some(call => call[0] === 'DevMenu' && call[1] === 'reload');
-  }, 20000);
+  const hotUpdated = await until(() => device.record.logs
+    .slice(before)
+    .some(line => /hot updated/i.test(line)), 20000);
+  step('an edit produces a hot update', hotUpdated,
+    device.record.logs.slice(before).filter(l => /vite|hot updated|reload/i.test(l)).join(' | '));
 
-  step('an edit reaches the device (HMR patch or DevMenu reload)', hotOrReload,
-    device.record.logs.slice(before).filter(l => /vite|hippy|hmr|reload/i.test(l)).join(' | ')
-      || device.record.nativeCalls.slice(beforeNative).map(c => c.slice(0, 2).join('.')).join(' | '));
+  const reloaded = device.record.nativeCalls.slice(beforeNative)
+    .some(call => call[0] === 'DevMenu' && call[1] === 'reload');
+  step('the app was patched rather than restarted', !reloaded);
 } finally {
   fs.writeFileSync(editedFile, originalSource);
   await server.close();

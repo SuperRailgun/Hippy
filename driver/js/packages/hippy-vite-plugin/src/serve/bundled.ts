@@ -42,7 +42,7 @@ import type { ModuleTransformOptions } from './transform.ts';
 
 const STYLE_ID_RE = /(?:const|var|let) (__vite__id(?:\$\d+)?) = (.+)/;
 const STYLE_CSS_RE = /(?:const|var|let) (__vite__css(?:\$\d+)?) = (.+)/;
-const HOT_INTERNAL_RE = /(?:const|var|let) \{([^}]+)\} = (\w+)\._internal;?/;
+const HOT_INTERNAL_RE = /(?:const|var|let) \{([^}]+)\} = ([\w$.]+)\._internal;?/;
 const UPDATE_STYLE_RE = /__vite__updateStyle(?:\$\d+)?\(/;
 
 export interface BundledDevOptions extends ModuleTransformOptions {
@@ -109,6 +109,8 @@ export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
   const css: Plugin = {
     name: 'hippy:bundled-css',
     apply: 'serve',
+    // After Vite's CSS plugin has emitted the updateStyle wrapper.
+    enforce: 'post',
     applyToEnvironment(environment) {
       return environment.name === 'client';
     },
@@ -401,7 +403,16 @@ export function renderBundledShims(): string {
     var none = function () { return []; };
     global.document = {
       createElement: function () {
-        return { setAttribute: noop, style: {}, textContent: '', addEventListener: noop, remove: noop, appendChild: noop };
+        return {
+          setAttribute: noop,
+          style: {},
+          textContent: '',
+          addEventListener: noop,
+          removeEventListener: noop,
+          remove: noop,
+          appendChild: noop,
+          insertAdjacentElement: function (_pos, el) { return el; },
+        };
       },
       createTextNode: function (text) { return { textContent: text }; },
       head: { appendChild: noop },
@@ -413,6 +424,35 @@ export function renderBundledShims(): string {
       removeEventListener: noop,
       visibilityState: 'visible',
     };
+  }
+
+  if (typeof global.URL !== 'function' && typeof URL === 'function') {
+    global.URL = URL;
+    if (typeof URLSearchParams === 'function') global.URLSearchParams = URLSearchParams;
+  }
+
+  if (!global.history) {
+    global.history = {
+      state: null,
+      pushState: function () {},
+      replaceState: function () {},
+      go: function () {},
+      back: function () {},
+      forward: function () {},
+    };
+  }
+
+  if (typeof global.addEventListener !== 'function') {
+    global.addEventListener = function () {};
+    global.removeEventListener = function () {};
+  }
+
+  if (!global.window) global.window = global;
+  else {
+    if (typeof global.window.addEventListener !== 'function') {
+      global.window.addEventListener = global.addEventListener;
+      global.window.removeEventListener = global.removeEventListener;
+    }
   }
 
   // Hippy's WebSocket calls message listeners with the raw payload; Vite's client destructures
