@@ -20,8 +20,8 @@
     "hippy:build:hermes": "node ./scripts/env-polyfill.js webpack --config ./scripts/hippy-webpack.hermes.ios.js --config ./scripts/hippy-webpack.hermes.android.js",
     "ohos:vendor": "node ./scripts/env-polyfill.js webpack --config ./scripts/hippy-webpack.ohos-vendor.js",
     "ohos:build": "node ./scripts/env-polyfill.js webpack --config ./scripts/hippy-webpack.ohos.js",
-    "vite:build": "node ./scripts/vite/build.mjs android ios ohos",
-    "vite:dev": "node ./scripts/vite/build.mjs android --watch",
+    "vite:build": "node ./scripts/vite/build.mjs",
+    "vite:dev": "node ./scripts/vite/dev.mjs android",
     "vite:verify": "node ./scripts/vite/verify-all.mjs android ios ohos"
   },
   "keywords": [
@@ -60,6 +60,7 @@
     "@hippy/hippy-hmr-plugin": "^0.1.0",
     "@hippy/hippy-react-refresh-webpack-plugin": "^0.5.5",
     "@hippy/rejection-tracking-polyfill": "^1.0.0",
+    "@hippy/vite-plugin": "file:../../packages/hippy-vite-plugin",
     "babel-loader": "^8.1.0",
     "bezier-easing": "^2.1.0",
     "case-sensitive-paths-webpack-plugin": "^2.2.0",
@@ -75,6 +76,7 @@
     "url-loader": "^4.0.0",
     "vite": "^8.2.0",
     "webpack": "^4.43.0",
+    "ws": "^8.18.0",
     "webpack-cli": "^4.7.2",
     "webpack-dev-server": "^4.7.1"
   }

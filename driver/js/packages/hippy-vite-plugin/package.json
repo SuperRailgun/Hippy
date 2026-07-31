@@ -1,0 +1,36 @@
+{
+  "name": "@hippy/vite-plugin",
+  "version": "3.3.8",
+  "private": true,
+  "description": "Build Hippy native business bundles with Vite",
+  "author": "OpenHippy Team",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./dev": "./src/dev/index.js",
+    "./presets": "./src/presets/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "keywords": [
+    "hippy",
+    "vite",
+    "rolldown",
+    "bundler"
+  ],
+  "peerDependencies": {
+    "vite": "^8.0.0"
+  },
+  "dependencies": {
+    "magic-string": "^0.30.17",
+    "@ampproject/remapping": "^2.3.0"
+  },
+  "devDependencies": {
+    "vite": "^8.2.0"
+  }
+}
