@@ -22,6 +22,7 @@ import path from 'node:path';
 import type { InlineConfig, PluginOption } from 'vite';
 import { hippyAssets } from './plugins/assets.ts';
 import { hippyAssertClassicScript } from './plugins/classic-script.ts';
+import { hippyRewriteCjsRequires } from './plugins/cjs-requires.ts';
 import { hippyCss } from './plugins/css.ts';
 import { hippyDevClient } from './plugins/dev-client.ts';
 import { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.ts';
@@ -153,6 +154,9 @@ export async function createHippyViteConfig(
       ),
     }),
     ...resolved.plugins,
+    // After assets / user plugins, before unicode escape and the classic-script assert: rewrite
+    // leftover CJS `require()` of registry externals into the same global lookup ESM already uses.
+    Object.keys(registry.globals).length ? hippyRewriteCjsRequires(registry.globals) : null,
     hippyUnicodeEscape(),
     hippyAssertClassicScript(),
   ].filter(Boolean) as PluginOption[];

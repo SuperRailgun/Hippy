@@ -3,7 +3,7 @@
 Build Hippy native business bundles with Vite 8 instead of webpack.
 
 > Status: evaluation. The package is `private` and not published; it is consumed from the repo by
-> `driver/js/examples/hippy-react-demo`.
+> `driver/js/examples/hippy-react-demo` and `driver/js/examples/hippy-vue-next-demo`.
 
 Written in TypeScript; `npm run build` emits `dist/` with declarations.
 
@@ -91,6 +91,10 @@ and the business bundle declares those specifiers `external`, mapping each to it
 
 No manifest to keep in sync. The trade-off is that the shared set is explicit (`vendor`) rather than
 "whatever `scripts/vendor.js` happened to pull in".
+
+ESM imports of those externals are rewritten by Rolldown through `output.globals`. CommonJS
+dependencies that still do `require("@hippy/vue-next")` after the CJS interop wrapper are rewritten
+by `hippyRewriteCjsRequires` into the same registry lookup — native has no `require`.
 
 ### Styles
 

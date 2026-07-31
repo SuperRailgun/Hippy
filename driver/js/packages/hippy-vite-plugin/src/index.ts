@@ -36,6 +36,7 @@ export type { ArtifactRequest } from './config.ts';
 
 export { hippyAssets } from './plugins/assets.ts';
 export { hippyAssertClassicScript } from './plugins/classic-script.ts';
+export { hippyRewriteCjsRequires } from './plugins/cjs-requires.ts';
 export {
   compileHippyStyle,
   hippyCss,

@@ -18,8 +18,10 @@
  * limitations under the License.
  */
 
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { PluginOption } from 'vite';
-import type { HippyFramework, HippyPreset } from '../types.ts';
+import type { HippyFramework, HippyPreset, ResolvedHippyOptions } from '../types.ts';
 import { HIPPY_VUE_COMPILER_OPTIONS } from './vue-transforms.ts';
 
 /**
@@ -50,13 +52,28 @@ export const PRESETS: Record<string, HippyPreset> = {
   },
 
   'vue-next': {
-    vendor: ['@hippy/vue-next'],
+    // @hippy/vue-next peer-depends on @vue/runtime-core and @vue/shared; app sources and
+    // vue-router also import those (and `vue`). They must share one copy or provide/inject
+    // across createApp and useRoute breaks. Listing them all on the vendor registry mirrors
+    // what webpack's DllPlugin did by putting the whole vue-next graph in the DLL.
+    vendor: [
+      '@hippy/vue-next',
+      '@vue/runtime-core',
+      '@vue/shared',
+      '@vue/reactivity',
+      'vue',
+      'vue-router',
+    ],
     vendorGlobal: 'hippyVueBase',
     extensions: ['.js', '.ts', '.json', '.vue'],
     css: true,
-    async plugins() {
-      // Optional: only pulled in when the project actually depends on it.
-      const vue = await optionalImport<(options: unknown) => PluginOption>('@vitejs/plugin-vue');
+    async plugins(resolved) {
+      // Resolve from the project, not from this package — `@vitejs/plugin-vue` is the app's
+      // dependency (and must match its Vue version), not ours.
+      const vue = await importFromProject<(options: unknown) => PluginOption>(
+        resolved,
+        '@vitejs/plugin-vue',
+      );
       if (!vue) return [];
       return [vue({ template: { compilerOptions: HIPPY_VUE_COMPILER_OPTIONS } })];
     },
@@ -73,12 +90,29 @@ export function resolvePreset(name: HippyFramework | undefined): HippyPreset {
   return preset;
 }
 
-async function optionalImport<T>(specifier: string): Promise<T | null> {
+/**
+ * Load a package the consuming project owns.
+ *
+ * Bare `import(specifier)` would resolve from this package's location and miss anything installed
+ * only in the demo / app. Prefer the project's `node_modules`, then fall back to a bare import
+ * for the rare case where the dependency is hoisted next to the plugin.
+ */
+async function importFromProject<T>(
+  resolved: ResolvedHippyOptions,
+  specifier: string,
+): Promise<T | null> {
   try {
-    const mod = await import(specifier);
+    const require = createRequire(path.join(resolved.root, 'package.json'));
+    const id = require.resolve(specifier);
+    const mod = await import(id);
     return ((mod as { default?: unknown }).default ?? mod) as T;
   } catch {
-    return null;
+    try {
+      const mod = await import(specifier);
+      return ((mod as { default?: unknown }).default ?? mod) as T;
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -40,14 +40,20 @@
     "test": "node --experimental-strip-types --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
+    "@vitejs/plugin-vue": "^5.0.0 || ^6.0.0",
     "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@vitejs/plugin-vue": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@ampproject/remapping": "^2.3.0",
+    "@hippy/vue-next-style-parser": "file:../hippy-vue-next-style-parser",
     "magic-string": "^0.30.17"
   },
   "devDependencies": {
-    "@hippy/vue-next-style-parser": "file:../hippy-vue-next-style-parser",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
     "typescript": "^5.7.2",

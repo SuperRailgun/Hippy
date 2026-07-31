@@ -165,7 +165,10 @@ step('vendor bundle evaluates', () => {
 });
 
 step('vendor publishes the shared registry', () => {
-  const keys = engine.run('Object.keys((0,eval)("this").hippyReactBase || (0,eval)("this").__hippyVendorRegistry || {})', 'check');
+  const keys = engine.run(
+    'Object.keys((0,eval)("this").hippyReactBase || (0,eval)("this").hippyVueBase || (0,eval)("this").__hippyVendorRegistry || {})',
+    'check',
+  );
   if (!keys || !keys.length) throw new Error('no shared module registry found on global');
 });
 
