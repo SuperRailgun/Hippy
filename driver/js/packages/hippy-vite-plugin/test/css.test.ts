@@ -19,14 +19,19 @@
  */
 
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { describe, it } from 'node:test';
 import styleParser from '@hippy/vue-next-style-parser';
 
 const { parseCSS, translateColor } = styleParser as unknown as {
   parseCSS: (css: string, options: { source: string }) => never;
   translateColor: (value: string) => number | string;
 };
-import { compileHippyStyle, hippyStyleHash } from '../src/plugins/css.ts';
+import {
+  compileHippyStyle,
+  hippyAssertCompiledCss,
+  hippyCss,
+  hippyStyleHash,
+} from '../src/plugins/css.ts';
 
 interface CompiledDeclaration { type: string; property: string; value: unknown }
 interface CompiledRule { hash: string; selectors: string[]; declarations: CompiledDeclaration[] }
@@ -84,4 +89,74 @@ test('tags every rule with the chunk hash the runtime disposes by', () => {
 test('style hash depends only on the source, so it is stable across builds', () => {
   assert.equal(hippyStyleHash('.a { width: 1px; }'), hippyStyleHash('.a { width: 1px; }'));
   assert.notEqual(hippyStyleHash('.a { width: 1px; }'), hippyStyleHash('.a { width: 2px; }'));
+});
+
+type TransformHook = (
+  this: { error: (message: string) => never },
+  code: string,
+  id: string,
+) => Promise<{ code: string; moduleSideEffects?: unknown } | null>
+  | { code: string; moduleSideEffects?: unknown } | null;
+
+const context = {
+  error(message: string): never {
+    throw new Error(message);
+  },
+};
+
+describe('the style pipeline the device sees', () => {
+  const [rewriteImports, compileStyles] = hippyCss();
+  const markImports = rewriteImports!.transform as unknown as TransformHook;
+  const compile = compileStyles!.transform as unknown as TransformHook;
+
+  /*
+   * A `.vue` file has no import statements of its own; `@vitejs/plugin-vue` emits the style one.
+   * Marking has to see that output, or every component's styling silently becomes a CSS asset the
+   * native side throws away.
+   */
+  it('marks the style import a Vue SFC compiles down to', () => {
+    const code = 'import { defineComponent } from "vue";\n'
+      + 'import "/src/a.vue?vue&type=style&index=0&scoped=abc123&lang.css";\n'
+      + 'export default defineComponent({});\n';
+
+    const result = markImports.call(context, code, '/src/a.vue') as { code: string };
+
+    assert.ok(result, 'the SFC output was left unmarked');
+    assert.match(result.code, /\?vue&type=style&inline&hippy&/);
+  });
+
+  it('marks a plain stylesheet import', () => {
+    const result = markImports.call(
+      context,
+      'import "./a.css";\n',
+      '/src/main.ts',
+    ) as { code: string };
+
+    assert.match(result.code, /import "\.\/a\.css\?inline&hippy"/);
+  });
+
+  it('compiles a marked stylesheet into a module that pushes rules and can be disposed', async () => {
+    const result = await compile.call(
+      context,
+      'export default ".a { width: 1px; }"',
+      '/src/a.css?inline&hippy',
+    ) as { code: string; moduleSideEffects?: unknown };
+
+    assert.match(result.code, /insertHippyStyle/);
+    assert.match(result.code, /removeHippyStyle/);
+    // The module exists for the call it makes, so it must survive tree-shaking.
+    assert.equal(result.moduleSideEffects, 'no-treeshake');
+    // `import.meta.hot` is `undefined` in a build, so the same module serves both sides.
+    assert.match(result.code, /import\.meta\.hot/);
+    assert.match(result.code, /selectors/);
+  });
+
+  it('rejects a stylesheet that kept Vite\'s browser CSS module', () => {
+    const assertCompiled = hippyAssertCompiledCss().transform as unknown as TransformHook;
+
+    assert.throws(
+      () => assertCompiled.call(context, '__vite__updateStyle(__vite__id, __vite__css)', '/src/a.css'),
+      /browser CSS pipeline/,
+    );
+  });
 });

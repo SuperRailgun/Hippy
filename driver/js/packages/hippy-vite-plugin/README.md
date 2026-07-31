@@ -102,13 +102,28 @@ by `hippyRewriteCjsRequires` into the same registry lookup — native has no `re
 
 Hippy has no stylesheet. `@hippy/vue` and `@hippy/vue-next` read a parsed rule AST from
 `global.__HIPPY_VUE_STYLES__` and match it against the node tree themselves, so `hippyCss` compiles
-every stylesheet into that AST at build time and pushes it onto the global.
+every stylesheet into that AST and pushes it onto the global. **Development and production run the
+same two passes**, so a style reaches the device the same way either side of a release.
 
-It runs as two plugins. `hippy:css-imports` (`pre`) rewrites `import "./a.css"` into
-`import __style_0 from "./a.css?inline&hippy"` and appends the injection call; `hippy:css-compile`
-(`post`) turns the marked module into the AST. The second half must be `post`: Vite's own CSS plugin
-is what applies PostCSS and the preprocessors, and transforming ahead of it leaves Vite to wrap our
-JSON as if it were a stylesheet.
+`hippy:css-imports` rewrites `import "./a.css"` into `import "./a.css?inline&hippy"`;
+`hippy:css-compile` turns the marked module into one that hands the AST to the runtime, shaped after
+Vite's own dev CSS module — insert on execution, `import.meta.hot.accept()`, and dispose on prune.
+`import.meta.hot` is `undefined` in a build, so the HMR half is dead code there and one module
+serves both.
+
+Both passes are `post`, for different reasons:
+
+- **Marking** must see the framework plugins' output. A `.vue` file has no import statements of its
+  own — `@vitejs/plugin-vue` is what emits `import "./a.vue?vue&type=style&…"` — so marking ahead of
+  it would leave every component's styling to Vite's browser CSS pipeline, which on a device means a
+  CSS asset nothing ever loads. Rewriting the specifier this late is still early enough: a module's
+  imports are resolved once its transforms have run.
+- **Compiling** must see Vite's, since that is what applies PostCSS and the preprocessors.
+  Transforming ahead of it leaves Vite to wrap our JSON as if it were a stylesheet.
+
+`hippyAssertCompiledCss` fails the build on any stylesheet that still carries Vite's
+`__vite__updateStyle` call, rather than shipping a `document.createElement("style")` to an engine
+with no DOM.
 
 Parsing uses `@hippy/vue-next-style-parser` — the same parser the runtime uses — so build and
 runtime cannot disagree about a selector or a colour. Note that this parser resolves `px` at build
@@ -179,9 +194,9 @@ instead of one HTTP request per source module.
    loader, the style globals, browser shims the inlined Vite client needs, and a registration that
    starts the app.
 2. The entry URL is the bundled chunk (`/assets/<entry>.js`). Each served `.js` payload is rewritten
-   to `System.register` on the way out; stylesheets are compiled to the Hippy rule AST during the
-   Rolldown pass. The engine evaluates each response itself, so nothing here depends on `eval`
-   being available.
+   to `System.register` on the way out; stylesheets go through the same `hippyCss` passes the
+   production build runs. The engine evaluates each response itself, so nothing here depends on
+   `eval` being available.
 3. On an edit Vite sends a `bundled-dev-update` payload; the inlined client applies the patch in
    place (or asks `DevMenu.reload` when a full refresh is required).
 

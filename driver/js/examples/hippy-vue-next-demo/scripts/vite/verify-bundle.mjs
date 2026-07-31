@@ -172,8 +172,39 @@ step('vendor publishes the shared registry', () => {
   if (!keys || !keys.length) throw new Error('no shared module registry found on global');
 });
 
+/*
+ * Keep a copy of every rule the bundle pushes.
+ *
+ * `@hippy/vue-next` drains `__HIPPY_VUE_STYLES__` when it builds its selector map, so by the time
+ * the app has started the global says nothing about whether any styling arrived at all.
+ */
+engine.run(`(function () {
+  var global = (0,eval)("this");
+  var value = global.__HIPPY_VUE_STYLES__ || [];
+  global.__hippyRecordedStyles = [];
+  Object.defineProperty(global, '__HIPPY_VUE_STYLES__', {
+    configurable: true,
+    get: function () { return value; },
+    set: function (next) {
+      value = next;
+      if (next && next.length) global.__hippyRecordedStyles = next.slice();
+    },
+  });
+})();`, 'engine:style-recorder');
+
 step('business bundle evaluates', () => {
   engine.run(fs.readFileSync(indexPath, 'utf8'), path.basename(indexPath));
+});
+
+step('stylesheets reach the runtime as parsed rules', () => {
+  const rules = engine.run('(0,eval)("this").__hippyRecordedStyles || []', 'check');
+  if (!rules.length) {
+    throw new Error('nothing was pushed to __HIPPY_VUE_STYLES__; the stylesheets were either '
+      + 'emitted as a CSS asset or dropped');
+  }
+  if (!rules.some(rule => rule?.selectors?.length && rule?.declarations?.length)) {
+    throw new Error('styles were pushed but carry no compiled selectors');
+  }
 });
 
 step('business bundle registers the app', () => {

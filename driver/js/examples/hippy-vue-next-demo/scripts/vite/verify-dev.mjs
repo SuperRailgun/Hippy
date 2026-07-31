@@ -272,6 +272,26 @@ if (bundledDev) {
 
 const device = createDevice(origin);
 
+/*
+ * Keep a copy of every rule the app pushes.
+ *
+ * `@hippy/vue-next` drains `__HIPPY_VUE_STYLES__` when it builds its selector map, so by the time
+ * the app has started the global says nothing about whether any styling arrived at all.
+ */
+device.run(`(function () {
+  var global = (0,eval)("this");
+  var value = global.__HIPPY_VUE_STYLES__ || [];
+  global.__hippyRecordedStyles = [];
+  Object.defineProperty(global, '__HIPPY_VUE_STYLES__', {
+    configurable: true,
+    get: function () { return value; },
+    set: function (next) {
+      value = next;
+      if (next && next.length) global.__hippyRecordedStyles = next.slice();
+    },
+  });
+})();`, 'engine:style-recorder');
+
 const editedFile = path.join(demoDir, 'src/components/demo/demo-button.vue');
 const originalSource = fs.readFileSync(editedFile, 'utf8');
 
@@ -299,10 +319,12 @@ try {
   const servedEntry = await fetchText(`${origin}/assets/main-native.js`);
   step('served entry chunk is a System.register script', servedEntry.includes('System.register('));
 
-  const styles = device.context.__HIPPY_VUE_STYLES__;
-  step('stylesheets arrive as parsed rules',
-    Array.isArray(styles) ? styles.length > 0 : styles === undefined,
-    Array.isArray(styles) ? `${styles.length} rules pending` : 'consumed by the runtime');
+  // The same two passes the production build runs, so this asserts the same thing `vite:verify`
+  // does: compiled rules reached the runtime rather than a CSS asset the device throws away.
+  const styles = device.context.__hippyRecordedStyles ?? [];
+  step('stylesheets reach the runtime as parsed rules',
+    styles.length > 0 && styles.some(rule => rule?.selectors?.length && rule?.declarations?.length),
+    `${styles.length} rules`);
 
   // --- HMR -----------------------------------------------------------------
   // Bundled-dev mode ships Vite's own client inside the entry chunk. After connect it speaks

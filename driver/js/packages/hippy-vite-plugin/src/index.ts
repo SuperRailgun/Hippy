@@ -51,6 +51,7 @@ export { hippyAssertClassicScript } from './plugins/classic-script.ts';
 export { hippyRewriteCjsRequires } from './plugins/cjs-requires.ts';
 export {
   compileHippyStyle,
+  hippyAssertCompiledCss,
   hippyCss,
   hippyStyleHash,
   HIPPY_GLOBAL_DISPOSE_STYLE_NAME,

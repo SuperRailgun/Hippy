@@ -22,9 +22,11 @@
  * Vite `experimental.bundledDev` adaptation for Hippy.
  *
  * Stock Vite serves pre-bundled ESM chunks from memory. Native engines have no ESM, so each served
- * `.js` chunk is rewritten to `System.register` on the way out, stylesheets are compiled to the
- * Hippy rule AST during the Rolldown pass, and a few browser globals the inlined HMR client
- * touches are shimmed in the bootstrap.
+ * `.js` chunk is rewritten to `System.register` on the way out, and a few browser globals the
+ * inlined HMR client touches are shimmed in the bootstrap.
+ *
+ * Stylesheets are not handled here: `hippyCss` runs over this Rolldown graph exactly as it does
+ * over a production build, so a style reaches the device through the same two passes either way.
  */
 
 import path from 'node:path';
@@ -32,18 +34,8 @@ import babel from '@babel/core';
 import babelDynamicImport from '@babel/plugin-transform-dynamic-import';
 import babelSystemJs from '@babel/plugin-transform-modules-systemjs';
 import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
-import {
-  compileHippyStyle,
-  hippyStyleHash,
-  loadStyleParser,
-} from '../plugins/css.ts';
-import type { StyleParser } from '../plugins/css.ts';
+import { hippyAssertCompiledCss, hippyCss } from '../plugins/css.ts';
 import type { ModuleTransformOptions } from './transform.ts';
-
-const STYLE_ID_RE = /(?:const|var|let) (__vite__id(?:\$\d+)?) = (.+)/;
-const STYLE_CSS_RE = /(?:const|var|let) (__vite__css(?:\$\d+)?) = (.+)/;
-const HOT_INTERNAL_RE = /(?:const|var|let) \{([^}]+)\} = ([\w$.]+)\._internal;?/;
-const UPDATE_STYLE_RE = /__vite__updateStyle(?:\$\d+)?\(/;
 
 export interface BundledDevOptions extends ModuleTransformOptions {
   /** Business entry, relative to the Vite root (or absolute). */
@@ -61,8 +53,6 @@ export function bundledEntryFileName(entry: string): string {
  */
 export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
   const compileCss = options.css !== false;
-  const styleHashes = new Map<string, string>();
-  let parser: StyleParser | null = null;
   let config: ResolvedConfig;
   let entryFile = bundledEntryFileName(options.entry);
 
@@ -103,27 +93,6 @@ export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
         const base = config?.base === '/' ? '' : (config?.base ?? '').replace(/\/$/, '');
         return `${base}/${entryFile}`;
       },
-    },
-  };
-
-  const css: Plugin = {
-    name: 'hippy:bundled-css',
-    apply: 'serve',
-    // After Vite's CSS plugin has emitted the updateStyle wrapper.
-    enforce: 'post',
-    applyToEnvironment(environment) {
-      return environment.name === 'client';
-    },
-
-    async transform(code, id) {
-      if (!compileCss) return null;
-      // Vite's bundled CSS module: hot._internal updateStyle + a string stylesheet.
-      if (!UPDATE_STYLE_RE.test(code) || !STYLE_CSS_RE.test(code)) return null;
-      // Skip Rolldown's lazy placeholders; they are not real stylesheets.
-      if (id.includes('?rolldown-lazy=')) return null;
-
-      parser ??= await loadStyleParser();
-      return compileBundledStyle(code, id, parser, styleHashes, options.transformCss);
     },
   };
 
@@ -180,76 +149,13 @@ export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
     },
   };
 
-  return [configure, css, serve, chunkPatch];
-}
+  // The same two CSS passes the production build runs, over the same Rolldown graph.
+  const css = compileCss
+    ? [...hippyCss(options.transformCss ? { transformCss: options.transformCss } : {}),
+      hippyAssertCompiledCss()]
+    : [];
 
-/**
- * Rewrite a bundled CSS module so it pushes Hippy rule ASTs instead of browser `<style>` tags.
- */
-async function compileBundledStyle(
-  code: string,
-  id: string,
-  parser: StyleParser,
-  styleHashes: Map<string, string>,
-  transformCss?: (css: string, id: string) => string | Promise<string>,
-): Promise<{ code: string; map: null } | null> {
-  const idMatch = code.match(STYLE_ID_RE);
-  const cssMatch = code.match(STYLE_CSS_RE);
-  if (!idMatch || !cssMatch) return null;
-
-  let css: string;
-  try {
-    css = JSON.parse(cssMatch[2]!) as string;
-  } catch {
-    return null;
-  }
-
-  const source = transformCss ? await transformCss(css, id) : css;
-  const hash = hippyStyleHash(source);
-  const rules = compileHippyStyle(source, { ...parser, hash });
-  const previous = styleHashes.get(id);
-  styleHashes.set(id, hash);
-
-  const idName = idMatch[1]!;
-  const cssName = cssMatch[1]!;
-
-  let updateName = '__vite__updateStyle';
-  let removeName = '__vite__removeStyle';
-  const hotMatch = code.match(HOT_INTERNAL_RE);
-  if (hotMatch) {
-    const updateAlias = hotMatch[1]!.match(/updateStyle\s*:\s*(\w+)/);
-    const removeAlias = hotMatch[1]!.match(/removeStyle\s*:\s*(\w+)/);
-    if (updateAlias) updateName = updateAlias[1]!;
-    if (removeAlias) removeName = removeAlias[1]!;
-  }
-
-  let output = code
-    .replace(STYLE_ID_RE, (_m, name: string) => `var ${name} = ${JSON.stringify(hash)}`)
-    .replace(STYLE_CSS_RE, (_m, name: string) => `var ${name} = ${JSON.stringify(rules)}`);
-
-  // Prefer the Hippy globals over `import.meta.hot._internal`'s DOM updateStyle.
-  output = output.replace(HOT_INTERNAL_RE, () => (
-    `var ${updateName} = function(id, content){`
-    + `var g=(0,eval)("this");`
-    + `g.__insertHippyStyle(content, id);`
-    + `};`
-    + `var ${removeName} = function(id){`
-    + `var g=(0,eval)("this");`
-    + `g.__removeHippyStyle(id);`
-    + `};`
-  ));
-
-  if (previous && previous !== hash) {
-    const callRe = new RegExp(`${updateName}\\(`);
-    output = output.replace(
-      callRe,
-      `${removeName}(${JSON.stringify(previous)});\n${updateName}(`,
-    );
-  }
-
-  void idName;
-  void cssName;
-  return { code: output, map: null };
+  return [configure, ...css, serve, chunkPatch];
 }
 
 /** Cache SystemJS conversions so cold-start does not re-babel a megabyte entry on every hit. */
