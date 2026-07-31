@@ -18,17 +18,27 @@
  * limitations under the License.
  */
 
-import { buildHippy } from '@hippy/vite-plugin';
-import hippyConfig from './hippy.config.mjs';
+/**
+ * Build the native bundles described by `vite.config.mjs`.
+ *
+ * `vite build` cannot do this on its own: native loads a vendor bundle, then the business bundle,
+ * then child bundles on demand, which is several passes rather than the one an app build runs.
+ * The config is still the single source of aliases, defines and plugins.
+ */
+
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hippyBuild } from '@hippy/vite-plugin';
+
+const demoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 const args = process.argv.slice(2);
-const platforms = args.filter(a => !a.startsWith('--'));
-const sourcemap = args.includes('--sourcemap') ? true : undefined;
+const platforms = args.filter(arg => !arg.startsWith('--'));
 
-const { results, duration } = await buildHippy({
-  ...hippyConfig,
+const { results, duration } = await hippyBuild({
+  root: demoDir,
   ...(platforms.length ? { platforms } : {}),
-  ...(sourcemap === undefined ? {} : { sourcemap }),
+  ...(args.includes('--sourcemap') ? { sourcemap: true } : {}),
 });
 
 for (const { platform, artifacts } of results) {

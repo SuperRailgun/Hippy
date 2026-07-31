@@ -34,6 +34,18 @@ export type { BuildResult } from './build.ts';
 export { createHippyViteConfig, resolveHippyOptions } from './config.ts';
 export type { ArtifactRequest } from './config.ts';
 
+export { hippy, hippyBuild } from './plugin.ts';
+export type { HippyBuildFromConfigOptions, HippyPluginOptions } from './plugin.ts';
+export {
+  HIPPY_CLIENT_ID,
+  hippyModuleTransform,
+  hippyServe,
+  renderBanner,
+  renderIndexBundle,
+  SYSTEMJS_RUNTIME,
+} from './serve/index.ts';
+export type { HippyServeOptions, ModuleTransformOptions } from './serve/index.ts';
+
 export { hippyAssets } from './plugins/assets.ts';
 export { hippyAssertClassicScript } from './plugins/classic-script.ts';
 export { hippyRewriteCjsRequires } from './plugins/cjs-requires.ts';

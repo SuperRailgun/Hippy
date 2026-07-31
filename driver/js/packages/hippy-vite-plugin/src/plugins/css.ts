@@ -42,7 +42,7 @@ const INLINE_QUERY = 'inline&hippy';
 const STYLE_IMPORT_RE = /import\s+["'](.*\.(?:css|less|scss|sass|styl|stylus))["']/gm;
 const STYLE_FILE_RE = /\.(css|less|scss|sass|styl|stylus)(\?|$)/;
 
-interface StyleParser {
+export interface StyleParser {
   parseCSS: (css: string, options: { source: string }) => {
     stylesheet: { rules: StyleRule[] };
   };
@@ -230,7 +230,7 @@ export function hippyCss(options: HippyCssOptions = {}): Plugin[] {
 }
 
 /** Load the runtime's own parser, so build-time and runtime agree on how CSS is interpreted. */
-async function loadStyleParser(): Promise<StyleParser> {
+export async function loadStyleParser(): Promise<StyleParser> {
   try {
     const mod = await import('@hippy/vue-next-style-parser');
     const resolved = ((mod as { default?: unknown }).default ?? mod) as StyleParser;

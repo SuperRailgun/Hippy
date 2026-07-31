@@ -132,7 +132,13 @@ export async function createHippyViteConfig(
     fileName = resolved.bundleName ?? `index.${suffix}.js`;
   }
 
-  const framework = resolved.presetPlugins ? await resolved.presetPlugins(resolved) : [];
+  // A project whose Vite config already declares the framework plugin (say `vue()`) would
+  // otherwise get the preset's copy as well, and every SFC would be compiled twice.
+  const declared = new Set(
+    (resolved.plugins as { name?: string }[]).map(plugin => plugin?.name).filter(Boolean),
+  );
+  const framework = (resolved.presetPlugins ? await resolved.presetPlugins(resolved) : [])
+    .filter(plugin => !declared.has((plugin as { name?: string })?.name));
 
   const plugins: PluginOption[] = [
     ...framework,

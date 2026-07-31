@@ -80,7 +80,8 @@ export interface HippyOptions {
   targets?: Record<string, string>;
   /** Per-platform caps on `assetsInlineLimit`. */
   assetInlineLimitByPlatform?: Record<string, number>;
-  alias?: Record<string, string>;
+  /** Either shape Vite's `resolve.alias` accepts. */
+  alias?: Record<string, string> | { find: string | RegExp; replacement: string }[];
   define?: Record<string, unknown>;
 
   sourcemap?: boolean | 'inline' | 'hidden';
@@ -133,7 +134,7 @@ export interface ResolvedHippyOptions {
   extensions: string[];
   targets: Record<string, string>;
   assetInlineLimitByPlatform: Record<string, number>;
-  alias: Record<string, string>;
+  alias: Record<string, string> | { find: string | RegExp; replacement: string }[];
   define: Record<string, unknown>;
   sourcemap: boolean | 'inline' | 'hidden';
   minify: boolean;

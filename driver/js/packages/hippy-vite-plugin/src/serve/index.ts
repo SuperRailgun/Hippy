@@ -1,0 +1,168 @@
+/*
+ * Tencent is pleased to support the open source community by making
+ * Hippy available.
+ *
+ * Copyright (C) 2017-2026 THL A29 Limited, a Tencent company.
+ * All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import path from 'node:path';
+import type { Plugin, ResolvedConfig } from 'vite';
+import { HIPPY_CLIENT_ID, HIPPY_CLIENT_RUNTIME } from './client.ts';
+import { renderIndexBundle } from './entry.ts';
+import { hippyModuleTransform } from './transform.ts';
+import type { ModuleTransformOptions } from './transform.ts';
+
+export interface HippyServeOptions extends ModuleTransformOptions {
+  /** Business entry, relative to the Vite root. */
+  entry: string;
+  /** App name native registers; the app's own `appName` is replayed onto it. */
+  bundleName?: string;
+  /** Path the device fetches the bootstrap from. */
+  bundlePath?: string;
+  /**
+   * Origin the device should use for module URLs.
+   *
+   * Defaults to the `Host` header of the request that asked for the bootstrap, so a device on the
+   * LAN gets URLs it can actually reach without any configuration.
+   */
+  baseUrl?: string;
+  /** Platform published as `__PLATFORM__`; overridden by `?platform=` on the bootstrap URL. */
+  platform?: string;
+}
+
+/**
+ * Serve a Hippy app from a stock Vite dev server.
+ *
+ * The device fetches one bootstrap (`/index.bundle`) and then loads the app module by module over
+ * HTTP, exactly as a browser would. Everything Vite does in between is untouched, which is the
+ * whole point: the module graph, `import.meta.hot` and framework HMR (`@vitejs/plugin-vue`'s SFC
+ * reload) work here because they are Vite's, not a reimplementation.
+ */
+export function hippyServe(options: HippyServeOptions): Plugin[] {
+  const bundlePath = options.bundlePath ?? '/index.bundle';
+  const bundleName = options.bundleName ?? 'Demo';
+
+  let config: ResolvedConfig;
+
+  const serve: Plugin = {
+    name: 'hippy:serve',
+    apply: 'serve',
+    enforce: 'pre',
+
+    configResolved(resolved) {
+      config = resolved;
+    },
+
+    resolveId(source) {
+      if (source === HIPPY_CLIENT_ID) return HIPPY_CLIENT_ID;
+      return null;
+    },
+
+    load(id) {
+      if (id !== HIPPY_CLIENT_ID) return null;
+      return renderClient(config);
+    },
+
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (req.method !== 'GET' || url.pathname !== bundlePath) {
+          next();
+          return;
+        }
+
+        const origin = options.baseUrl
+          ?? config.server.origin
+          ?? `http://${req.headers.host ?? 'localhost'}`;
+        const base = config.base === '/' ? '' : config.base.replace(/\/$/, '');
+        const entry = options.entry.replace(/^\.?\//, '');
+
+        const body = renderIndexBundle({
+          bundleName,
+          entryUrl: `${origin}${base}/${entry}`,
+          baseUrl: `${origin}${base}`,
+          // Hippy's debug URLs already carry the platform; honour it so one server serves both.
+          platform: url.searchParams.get('platform') ?? options.platform ?? 'android',
+          env: {
+            MODE: config.mode,
+            DEV: true,
+            PROD: false,
+            BASE_URL: config.base,
+          },
+        });
+
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(body);
+      });
+
+      const { printUrls } = server;
+      server.printUrls = () => {
+        printUrls();
+        const port = server.config.server.port;
+        const host = typeof server.config.server.host === 'string'
+          ? server.config.server.host
+          : 'localhost';
+        // eslint-disable-next-line no-console
+        console.log(`  ➜  Hippy:   http://${host}:${port}${bundlePath}`);
+      };
+    },
+
+    api: {
+      hippy: { ...options, bundleName, bundlePath },
+    },
+  };
+
+  return [serve, hippyModuleTransform(options)];
+}
+
+/**
+ * Fill in the dev server's address so the client can reach the HMR socket.
+ *
+ * `server.hmr.host` matters on a device: the default would be the loopback address the server
+ * printed, which resolves to the phone itself.
+ */
+function renderClient(config: ResolvedConfig): string {
+  // `server.ws` in Vite 8; `server.hmr` is the deprecated spelling of the same fields.
+  const ws = typeof config.server.ws === 'object' ? config.server.ws : {};
+  const hmr = typeof config.server.hmr === 'object' ? config.server.hmr : {};
+  const socket = { ...hmr, ...ws };
+  const serverHost = typeof config.server.host === 'string' ? config.server.host : 'localhost';
+
+  const host = socket.host ?? serverHost;
+  const port = socket.clientPort ?? socket.port ?? config.server.port ?? 5173;
+  const protocol = socket.protocol ?? 'ws';
+  const hmrPath = socket.path ? `/${String(socket.path).replace(/^\//, '')}` : '/';
+
+  return HIPPY_CLIENT_RUNTIME
+    .replace('__HMR_PROTOCOL__', JSON.stringify(protocol))
+    .replace('__HMR_HOSTNAME__', JSON.stringify(host))
+    .replace('__HMR_PORT__', JSON.stringify(String(port)))
+    .replace('__HMR_PATH__', JSON.stringify(hmrPath))
+    .replace('__BASE__', JSON.stringify(config.base));
+}
+
+export { HIPPY_CLIENT_ID, HIPPY_CLIENT_RUNTIME } from './client.ts';
+export { renderBanner, renderIndexBundle } from './entry.ts';
+export { hippyModuleTransform } from './transform.ts';
+export type { ModuleTransformOptions } from './transform.ts';
+export { SYSTEMJS_RUNTIME } from './systemjs.ts';
+
+/** Resolve an entry that was given as an absolute path back to a root-relative one. */
+export function toRootRelativeEntry(root: string, entry: string): string {
+  if (!path.isAbsolute(entry)) return entry;
+  return path.relative(root, entry).split(path.sep).join('/');
+}
