@@ -112,6 +112,11 @@ export async function hippyBuild(
     ...(hippyOptions.transformCss
       ? { css: { transformCss: hippyOptions.transformCss } }
       : {}),
+    // Declared once on `hippy()`, so a class is spelled the same way in development and in a
+    // release even though the two go through different bundles.
+    ...(hippyOptions.tailwind === undefined
+      ? {}
+      : { tailwind: hippyOptions.tailwind }),
     // Dev-only plugins would fight the library build; everything else the app declared applies.
     plugins: plugins.filter(isBuildPlugin),
     ...(config.build?.sourcemap !== undefined && options.sourcemap === undefined

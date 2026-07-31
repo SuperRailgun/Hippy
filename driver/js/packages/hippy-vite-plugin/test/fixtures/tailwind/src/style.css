@@ -1,0 +1,15 @@
+/* The spelling Tailwind emits: neither escape survives as a class name on a device. */
+.w-\[100px\] {
+  width: 100px;
+}
+
+.hover\:bg-red-500 {
+  background-color: #ff0000;
+}
+
+/* Shorthands the runtime's parser would otherwise hand to native as one opaque string. */
+.card {
+  border: 1px solid #40b883;
+  margin: 2px 4px;
+  flex: 1 1 0%;
+}

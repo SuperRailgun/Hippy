@@ -24,6 +24,8 @@ import { hippyAssets } from './plugins/assets.ts';
 import { hippyAssertClassicScript } from './plugins/classic-script.ts';
 import { hippyRewriteCjsRequires } from './plugins/cjs-requires.ts';
 import { hippyAssertCompiledCss, hippyCss } from './plugins/css.ts';
+import { createTailwindTransforms } from './plugins/tailwind.ts';
+import type { TailwindTransforms } from './plugins/tailwind.ts';
 import { hippyDevClient } from './plugins/dev-client.ts';
 import { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.ts';
 import { hippyPrelude } from './plugins/prelude.ts';
@@ -36,6 +38,7 @@ import { platformSuffix, resolveAssetInlineLimit, resolveTarget } from './target
 import type {
   ArtifactKind,
   ChildBundle,
+  HippyCssOptions,
   HippyOptions,
   HippyPlatform,
   ResolvedHippyOptions,
@@ -81,6 +84,7 @@ export function resolveHippyOptions(options: HippyOptions): ResolvedHippyOptions
     base: options.base ?? '',
     prelude: options.prelude ?? preset.prelude ?? [],
     css: options.css ?? preset.css ?? false,
+    tailwind: options.tailwind ?? false,
     postcss: options.postcss,
     plugins: options.plugins ?? [],
     oxc: options.oxc ?? preset.oxc,
@@ -140,13 +144,22 @@ export async function createHippyViteConfig(
   const framework = (resolved.presetPlugins ? await resolved.presetPlugins(resolved) : [])
     .filter(plugin => !declared.has((plugin as { name?: string })?.name));
 
+  // One context per bundle: it is what carries the class rename map from the stylesheets to the
+  // code, so the CSS and JS halves have to come from the same call.
+  const tailwind = resolved.tailwind
+    ? createTailwindTransforms(resolved.tailwind === true ? {} : resolved.tailwind)
+    : null;
+  const cssOptions = withTailwind(resolved.css, tailwind);
+
   const plugins: PluginOption[] = [
     ...framework,
     // Prelude and dev client only make sense in the bundle that owns the entry module.
     isBusiness && resolved.prelude.length
       ? hippyPrelude({ imports: resolved.prelude, entry: resolved.entry })
       : null,
-    resolved.css ? hippyCss(resolved.css === true ? {} : resolved.css) : null,
+    resolved.css ? hippyCss(cssOptions) : null,
+    // Renames the class strings in the emitted code to match the selectors the CSS half rewrote.
+    tailwind?.plugin ?? null,
     // Only the business bundle discovers child bundles.
     chunks ? hippyDynamicImport({ platform: suffix, chunks, base: resolved.base }) : null,
     resolved.devClient && isBusiness
@@ -217,4 +230,28 @@ export async function createHippyViteConfig(
   } as InlineConfig;
 
   return resolved.configure ? resolved.configure(config, { kind, platform, chunk }) : config;
+}
+
+/**
+ * Fold the Tailwind class rename into the CSS options.
+ *
+ * It goes through `transformCss` because that is the last point at which the stylesheet is still
+ * text: `hippyCss` calls it immediately before parsing, so the selectors the AST carries are the
+ * renamed ones. Anything the app supplied runs after, over the already-renamed CSS.
+ */
+function withTailwind(
+  css: boolean | HippyCssOptions,
+  tailwind: TailwindTransforms | null,
+): HippyCssOptions {
+  const options = css === true || css === false ? {} : css;
+  if (!tailwind) return options;
+
+  const own = options.transformCss;
+  return {
+    ...options,
+    transformCss: async (source: string, id: string) => {
+      const renamed = await tailwind.transformCss(source, id);
+      return own ? own(renamed, id) : renamed;
+    },
+  };
 }

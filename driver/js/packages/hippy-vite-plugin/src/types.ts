@@ -19,6 +19,7 @@
  */
 
 import type { InlineConfig, PluginOption } from 'vite';
+import type { HippyTailwindOptions } from './plugins/tailwind.ts';
 
 /** A platform, optionally carrying a JS engine suffix, e.g. `android_hermes`. */
 export type HippyPlatform = 'android' | 'ios' | 'ohos' | 'android_hermes' | 'ios_hermes' | (string & {});
@@ -95,6 +96,11 @@ export interface HippyOptions {
   prelude?: string[];
   /** Compile stylesheets into the rule AST the Hippy runtime reads. */
   css?: boolean | HippyCssOptions;
+  /**
+   * Rename Tailwind's utility classes into a spelling the engine accepts, on both sides of the
+   * bundle. Needs `weapp-tailwindcss`; see `plugins/tailwind.ts`.
+   */
+  tailwind?: boolean | HippyTailwindOptions;
   /** Passed through to Vite's `css.postcss`. */
   postcss?: unknown;
   plugins?: PluginOption[];
@@ -143,6 +149,7 @@ export interface ResolvedHippyOptions {
   base: string;
   prelude: string[];
   css: boolean | HippyCssOptions;
+  tailwind: boolean | HippyTailwindOptions;
   postcss: unknown;
   plugins: PluginOption[];
   oxc: Record<string, unknown> | undefined;

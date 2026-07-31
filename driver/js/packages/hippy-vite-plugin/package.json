@@ -45,10 +45,22 @@
   },
   "peerDependencies": {
     "@vitejs/plugin-vue": "^5.0.0 || ^6.0.0",
-    "vite": "^8.0.0"
+    "postcss-color-rgb": "^2.0.0",
+    "postcss-css-variables": "^0.19.0",
+    "vite": "^8.0.0",
+    "weapp-tailwindcss": "^5.0.0"
   },
   "peerDependenciesMeta": {
     "@vitejs/plugin-vue": {
+      "optional": true
+    },
+    "postcss-color-rgb": {
+      "optional": true
+    },
+    "postcss-css-variables": {
+      "optional": true
+    },
+    "weapp-tailwindcss": {
       "optional": true
     }
   },
@@ -64,8 +76,10 @@
     "@types/babel__core": "^7.20.5",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
+    "postcss": "^8.5.25",
     "typescript": "^5.7.2",
     "vite": "^8.2.0",
+    "weapp-tailwindcss": "^5.2.7",
     "ws": "^8.18.0"
   }
 }

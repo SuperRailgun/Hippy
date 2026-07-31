@@ -21,6 +21,8 @@
 import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { hippyAssertCompiledCss, hippyCss } from '../plugins/css.ts';
+import { createTailwindTransforms } from '../plugins/tailwind.ts';
+import type { HippyTailwindOptions } from '../plugins/tailwind.ts';
 import { bundledEntryFileName, hippyBundledDev } from './bundled.ts';
 import { HIPPY_CLIENT_ID, HIPPY_CLIENT_RUNTIME } from './client.ts';
 import { renderIndexBundle } from './entry.ts';
@@ -49,6 +51,11 @@ export interface HippyServeOptions extends ModuleTransformOptions {
    * instead of one request per source module.
    */
   bundledDev?: boolean;
+  /**
+   * Rename Tailwind's utility classes into a spelling the engine accepts, on both sides of the
+   * bundle. Needs `weapp-tailwindcss`; see `plugins/tailwind.ts`.
+   */
+  tailwind?: boolean | HippyTailwindOptions;
 }
 
 /**
@@ -145,10 +152,25 @@ export function hippyServe(options: HippyServeOptions): Plugin[] {
 
   // The same two CSS passes the production build runs, whichever dev mode is in use.
   if (options.css !== false) {
+    // One context per server, as in a build: it carries the class rename map from the stylesheets
+    // to the code, so both halves have to come from the same call.
+    const tailwind = options.tailwind
+      ? createTailwindTransforms(options.tailwind === true ? {} : options.tailwind)
+      : null;
+
+    const own = options.transformCss;
+    const transformCss = tailwind
+      ? async (css: string, id: string) => {
+        const renamed = await tailwind.transformCss(css, id);
+        return own ? own(renamed, id) : renamed;
+      }
+      : own;
+
     plugins.push(
-      ...hippyCss(options.transformCss ? { transformCss: options.transformCss } : {}),
+      ...hippyCss(transformCss ? { transformCss } : {}),
       hippyAssertCompiledCss(),
     );
+    if (tailwind) plugins.push(tailwind.plugin);
   }
 
   // Under bundledDev this no-ops; unbundled, it wraps `vite:import-analysis`.

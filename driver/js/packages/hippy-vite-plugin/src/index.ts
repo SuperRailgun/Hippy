@@ -58,6 +58,15 @@ export {
   HIPPY_GLOBAL_STYLE_NAME,
 } from './plugins/css.ts';
 export { hippyDevClient, devClientSource } from './plugins/dev-client.ts';
+export { createTailwindTransforms } from './plugins/tailwind.ts';
+export type { HippyTailwindOptions, TailwindTransforms } from './plugins/tailwind.ts';
+export {
+  hippyEmptyCssVars,
+  hippyExpandShorthand,
+  hippyPostcssPlugins,
+  hippyRemoveImportant,
+} from './postcss/index.ts';
+export type { HippyPostcssOptions } from './postcss/index.ts';
 export { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.ts';
 export { hippyPrelude } from './plugins/prelude.ts';
 export { hippyUnicodeEscape } from './plugins/unicode-escape.ts';

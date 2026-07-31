@@ -125,6 +125,55 @@ Both passes are `post`, for different reasons:
 `__vite__updateStyle` call, rather than shipping a `document.createElement("style")` to an engine
 with no DOM.
 
+### Tailwind
+
+Two things stand between Tailwind and a device, and `tailwind: true` handles both:
+
+```ts
+hippy({ framework: 'vue-next', entry: 'src/main-native.ts', tailwind: true })
+```
+
+**Class names.** Tailwind spells its utilities with characters no engine outside a browser accepts
+in a class: `w-[100px]`, `hover:bg-red-500`, `text-black/50`. The runtime matches the selector
+strings from the compiled rule AST against a node's `class` attribute, so both sides have to agree
+on a spelling. That is what [`weapp-tailwindcss`](https://github.com/sonofmagic/weapp-tailwindcss)
+was written to do for the mini-program engines, and it is reused rather than reimplemented — install
+it alongside (`npm i -D weapp-tailwindcss`). Under Tailwind 4, pass the stylesheets that pull
+Tailwind in, or it cannot know which utilities exist:
+
+```ts
+tailwind: { context: { cssEntries: [path.resolve('src/app.css')] } }
+```
+
+The rename runs in two places, and the order is the whole difficulty. The selectors are renamed by
+`hippyCss`'s `transformCss` hook, immediately before the stylesheet is parsed. The class strings in
+the code are renamed over the **finished chunk**: a bundler resolves modules in parallel, so a
+`transform` would rewrite a component before the stylesheet naming its classes had been seen.
+
+**Shorthands and variables.** Tailwind's output is built out of custom properties and shorthand
+declarations, and the runtime's parser has neither a cascade nor a shorthand — `border: 1px solid
+red` reaches native as one opaque string. `hippyPostcssPlugins()` is the chain that fixes that, in
+the order it has to run in:
+
+```ts
+css: {
+  postcss: { plugins: [tailwindcss(), ...(await hippyPostcssPlugins())] },
+}
+```
+
+| step | why |
+| --- | --- |
+| `hippyEmptyCssVars` | Tailwind declares its variables empty (`--tw-shadow: ;`); `postcss-css-variables` drops those rather than substituting them |
+| `postcss-css-variables` | the runtime resolves no `var()` |
+| `postcss-color-rgb` | its colour parser reads only the comma-separated `rgb()` form |
+| `hippyRemoveImportant` | there is no cascade on the device to override |
+| `hippyExpandShorthand` | `flex`, `margin`, `padding`, `border`, `background`, `background-position` and `transform` become the longhands native reads |
+
+The two middle steps are ordinary npm packages and are loaded only when the chain is used
+(`npm i -D postcss-css-variables postcss-color-rgb`); pass `{ cssVariables: false }` or
+`{ colorRgb: false }` to leave either out. `tailwindcss` itself stays with the app, since it needs
+the app's own config and the import differs between major versions.
+
 Parsing uses `@hippy/vue-next-style-parser` — the same parser the runtime uses — so build and
 runtime cannot disagree about a selector or a colour. Note that this parser resolves `px` at build
 time (`width: 100px` becomes `100`).
@@ -268,6 +317,7 @@ wired on neither path yet.
 | `baseUrl` | request `Host` | origin the device uses for module URLs |
 | `platform` | `android` | overridden by `?platform=` on the bootstrap URL |
 | `bundledDev` | `true` | Vite `experimental.bundledDev`; set `false` for per-module serve |
+| `tailwind` | `false` | rename Tailwind's classes on both sides; needs `weapp-tailwindcss` |
 | `build` | — | options passed to `hippyBuild` |
 
 `createHippyDevServer` only:
