@@ -22,12 +22,6 @@ import babel from '@babel/core';
 import babelDynamicImport from '@babel/plugin-transform-dynamic-import';
 import babelSystemJs from '@babel/plugin-transform-modules-systemjs';
 import type { Plugin, ResolvedConfig } from 'vite';
-import {
-  compileHippyStyle,
-  hippyStyleHash,
-  loadStyleParser,
-} from '../plugins/css.ts';
-import type { StyleParser } from '../plugins/css.ts';
 import { HIPPY_CLIENT_URL } from './client.ts';
 
 export interface ModuleTransformOptions {
@@ -38,8 +32,6 @@ export interface ModuleTransformOptions {
 }
 
 const VITE_CLIENT_SPECIFIER = /(["'])\/@vite\/client\1/g;
-const STYLE_ID_RE = /^const __vite__id = (.+)$/m;
-const STYLE_CSS_RE = /^const __vite__css = (.+)$/m;
 
 /**
  * Turn each module Vite serves into something a Hippy engine can execute.
@@ -49,15 +41,14 @@ const STYLE_CSS_RE = /^const __vite__css = (.+)$/m;
  * `vite:import-analysis` during the Rolldown pass would SystemJS-encode every module *before*
  * bundling and break the graph.
  *
+ * Stylesheets are not handled here; `hippyCss` covers both dev modes and the production build.
+ *
  * This has to happen *after* `vite:import-analysis`, which is the hook that rewrites bare
  * specifiers to their served URLs and injects `import.meta.hot`. Vite appends that plugin after
  * every user plugin, so `enforce: 'post'` is not late enough and there is no hook that is — the
  * plugin's `transform` is wrapped in place instead.
  */
 export function hippyModuleTransform(options: ModuleTransformOptions = {}): Plugin {
-  const compileCss = options.css !== false;
-  const styleHashes = new Map<string, string>();
-  let parser: StyleParser | null = null;
   let base = '/';
 
   return {
@@ -101,12 +92,7 @@ export function hippyModuleTransform(options: ModuleTransformOptions = {}): Plug
         const transformed = typeof result === 'string' ? result : result?.code;
         if (transformed == null) return result;
 
-        let output = transformed.replace(VITE_CLIENT_SPECIFIER, JSON.stringify(HIPPY_CLIENT_URL));
-
-        if (compileCss && output.includes('__vite__updateStyle(')) {
-          parser ??= await loadStyleParser();
-          output = await compileServedStyle(output, id, parser, styleHashes, options.transformCss);
-        }
+        const output = transformed.replace(VITE_CLIENT_SPECIFIER, JSON.stringify(HIPPY_CLIENT_URL));
 
         const map = typeof result === 'string' ? undefined : result?.map;
         return toSystemJs(output, id, map);
@@ -129,56 +115,6 @@ export function hippyModuleTransform(options: ModuleTransformOptions = {}): Plug
       },
     },
   };
-}
-
-/**
- * Replace a served stylesheet's contents with the compiled rule AST.
- *
- * Vite's dev CSS module is a small script holding the stylesheet as a string and handing it to
- * `updateStyle`. Rewriting the two constants in place keeps Vite's HMR wiring — the self-accept and
- * the prune callback — and only changes what is being inserted.
- *
- * The id becomes the chunk hash, because that is what `@hippy/vue-next` matches against when it
- * disposes rules. When the hash changes, a removal of the previous one is injected: the module
- * re-executes on update but nothing else would ever retire the rules it inserted last time.
- */
-async function compileServedStyle(
-  code: string,
-  id: string,
-  parser: StyleParser,
-  styleHashes: Map<string, string>,
-  transformCss?: (css: string, id: string) => string | Promise<string>,
-): Promise<string> {
-  const idMatch = code.match(STYLE_ID_RE);
-  const cssMatch = code.match(STYLE_CSS_RE);
-  if (!idMatch || !cssMatch) return code;
-
-  let css: string;
-  try {
-    css = JSON.parse(cssMatch[1]!) as string;
-  } catch {
-    return code;
-  }
-
-  const source = transformCss ? await transformCss(css, id) : css;
-  const hash = hippyStyleHash(source);
-  const rules = compileHippyStyle(source, { ...parser, hash });
-
-  const previous = styleHashes.get(id);
-  styleHashes.set(id, hash);
-
-  let output = code
-    .replace(STYLE_ID_RE, `const __vite__id = ${JSON.stringify(hash)}`)
-    .replace(STYLE_CSS_RE, `const __vite__css = ${JSON.stringify(rules)}`);
-
-  if (previous && previous !== hash) {
-    output = output.replace(
-      '__vite__updateStyle(',
-      `__vite__removeStyle(${JSON.stringify(previous)});\n__vite__updateStyle(`,
-    );
-  }
-
-  return output;
 }
 
 /** Rewrite a module into the `System.register` format the device's loader understands. */

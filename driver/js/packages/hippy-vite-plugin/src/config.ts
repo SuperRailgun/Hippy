@@ -23,7 +23,7 @@ import type { InlineConfig, PluginOption } from 'vite';
 import { hippyAssets } from './plugins/assets.ts';
 import { hippyAssertClassicScript } from './plugins/classic-script.ts';
 import { hippyRewriteCjsRequires } from './plugins/cjs-requires.ts';
-import { hippyCss } from './plugins/css.ts';
+import { hippyAssertCompiledCss, hippyCss } from './plugins/css.ts';
 import { hippyDevClient } from './plugins/dev-client.ts';
 import { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.ts';
 import { hippyPrelude } from './plugins/prelude.ts';
@@ -164,6 +164,9 @@ export async function createHippyViteConfig(
     // leftover CJS `require()` of registry externals into the same global lookup ESM already uses.
     Object.keys(registry.globals).length ? hippyRewriteCjsRequires(registry.globals) : null,
     hippyUnicodeEscape(),
+    // A stylesheet that escaped `hippyCss` would be emitted as a CSS asset nothing on the device
+    // ever loads, which is silent: the app renders unstyled rather than failing.
+    resolved.css ? hippyAssertCompiledCss() : null,
     hippyAssertClassicScript(),
   ].filter(Boolean) as PluginOption[];
 

@@ -34,7 +34,6 @@ import babel from '@babel/core';
 import babelDynamicImport from '@babel/plugin-transform-dynamic-import';
 import babelSystemJs from '@babel/plugin-transform-modules-systemjs';
 import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
-import { hippyAssertCompiledCss, hippyCss } from '../plugins/css.ts';
 import type { ModuleTransformOptions } from './transform.ts';
 
 export interface BundledDevOptions extends ModuleTransformOptions {
@@ -52,7 +51,6 @@ export function bundledEntryFileName(entry: string): string {
  * Plugins that turn Vite's experimental bundled dev mode into something a Hippy device can run.
  */
 export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
-  const compileCss = options.css !== false;
   let config: ResolvedConfig;
   let entryFile = bundledEntryFileName(options.entry);
 
@@ -149,13 +147,7 @@ export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
     },
   };
 
-  // The same two CSS passes the production build runs, over the same Rolldown graph.
-  const css = compileCss
-    ? [...hippyCss(options.transformCss ? { transformCss: options.transformCss } : {}),
-      hippyAssertCompiledCss()]
-    : [];
-
-  return [configure, ...css, serve, chunkPatch];
+  return [configure, serve, chunkPatch];
 }
 
 /** Cache SystemJS conversions so cold-start does not re-babel a megabyte entry on every hit. */

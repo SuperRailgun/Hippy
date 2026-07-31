@@ -20,6 +20,7 @@
 
 import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
+import { hippyAssertCompiledCss, hippyCss } from '../plugins/css.ts';
 import { bundledEntryFileName, hippyBundledDev } from './bundled.ts';
 import { HIPPY_CLIENT_ID, HIPPY_CLIENT_RUNTIME } from './client.ts';
 import { renderIndexBundle } from './entry.ts';
@@ -141,8 +142,16 @@ export function hippyServe(options: HippyServeOptions): Plugin[] {
   if (useBundledDev) {
     plugins.push(...hippyBundledDev(options));
   }
-  // Still registered under bundledDev so its configResolved can no-op cleanly; under unbundled
-  // mode it wraps vite:import-analysis.
+
+  // The same two CSS passes the production build runs, whichever dev mode is in use.
+  if (options.css !== false) {
+    plugins.push(
+      ...hippyCss(options.transformCss ? { transformCss: options.transformCss } : {}),
+      hippyAssertCompiledCss(),
+    );
+  }
+
+  // Under bundledDev this no-ops; unbundled, it wraps `vite:import-analysis`.
   plugins.push(hippyModuleTransform(options));
   return plugins;
 }
