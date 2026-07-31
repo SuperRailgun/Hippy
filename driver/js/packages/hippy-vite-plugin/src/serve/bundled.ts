@@ -167,8 +167,9 @@ export function hippyBundledDev(options: BundledDevOptions): Plugin[] {
           + `})(0);`,
       );
       // Native has no location; DevMenu.reload is the only full-refresh path.
+      // Only rewrite bare `location.reload()` — not `window.location.reload()`.
       next = next.replace(
-        /location\.reload\(\)/g,
+        /(?<![\w$.])location\.reload\(\)/g,
         `((0,eval)("this").Hippy&&(0,eval)("this").Hippy.bridge`
           + `&&(0,eval)("this").Hippy.bridge.callNative("DevMenu","reload"))`,
       );
