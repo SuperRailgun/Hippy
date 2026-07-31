@@ -31,8 +31,17 @@ const started = Date.now();
 for (const platform of platforms) {
   // The vendor bundle must be built first: the business build resolves the shared packages
   // against it rather than bundling its own copies.
-  for (const kind of ['vendor', 'index']) {
-    await build({ configFile: false, ...createHippyConfig({ platform, kind }) });
+  await build({ configFile: false, ...createHippyConfig({ platform, kind: 'vendor' }) });
+
+  // Child bundles are discovered while the business bundle is transformed, so they can only be
+  // built afterwards.
+  const chunks = new Map();
+  await build({ configFile: false, ...createHippyConfig({ platform, kind: 'index', chunks }) });
+  for (const chunk of chunks.values()) {
+    await build({ configFile: false, ...createHippyConfig({ platform, kind: 'chunk', chunk }) });
   }
+
+  const built = ['vendor', 'index', ...[...chunks.keys()]];
+  console.log(`${platform}: ${built.join(', ')}`);
 }
 console.log(`\nhippy vite build finished in ${Date.now() - started}ms`);

@@ -102,6 +102,115 @@ export function hippyVendorReference({ modules, globalName }) {
   };
 }
 
+const CHUNK_REGISTRY = '__hippyChunkRegistry__';
+const CHUNK_PENDING = '__hippyChunkPending__';
+
+/**
+ * Matches `import(/* webpackChunkName: "x", customChunkPath: "y" *\/ './mod')`.
+ *
+ * The magic comments are webpack's, but they are what existing Hippy projects are written
+ * against, so they stay the source of truth for the chunk name and its remote location.
+ */
+const DYNAMIC_IMPORT_RE = /import\(\s*(\/\*[\s\S]*?\*\/)?\s*['"]([^'"]+)['"]\s*\)/g;
+
+function readMagicComment(comment, key) {
+  if (!comment) return null;
+  const match = new RegExp(`${key}\\s*:\\s*["']([^"']+)["']`).exec(comment);
+  return match ? match[1] : null;
+}
+
+/**
+ * Runtime helper injected into any bundle that performs a dynamic import.
+ *
+ * Rolldown only emits `es`, `cjs`, `iife` and `umd`, and of those only `es`/`cjs` support code
+ * splitting -- neither is loadable by the Hippy engines. So chunks are built as standalone IIFE
+ * bundles that publish their namespace on a global registry, and this helper fetches them through
+ * `global.dynamicLoad`, the same native entry point webpack's plugin targets.
+ */
+function dynamicImportRuntime(platform) {
+  return `
+var __hippyGlobal = ${GLOBAL_THIS_EXPR};
+function __hippyLoadChunk(name, customPath) {
+  var registry = __hippyGlobal.${CHUNK_REGISTRY} || (__hippyGlobal.${CHUNK_REGISTRY} = {});
+  if (registry[name]) return Promise.resolve(registry[name]);
+  var pending = __hippyGlobal.${CHUNK_PENDING} || (__hippyGlobal.${CHUNK_PENDING} = {});
+  if (pending[name]) return pending[name];
+  var url = (customPath || '') + name + '.${platform}.js';
+  pending[name] = new Promise(function (resolve, reject) {
+    if (typeof __hippyGlobal.dynamicLoad !== 'function') {
+      reject(new Error('dynamicLoad is unavailable; this Hippy SDK cannot load child bundles'));
+      return;
+    }
+    __hippyGlobal.dynamicLoad(url, function (error) {
+      if (error) {
+        delete pending[name];
+        reject(error);
+        return;
+      }
+      resolve(registry[name]);
+    });
+  });
+  return pending[name];
+}
+`;
+}
+
+/**
+ * Turn `import()` calls into `global.dynamicLoad` fetches of standalone child bundles.
+ *
+ * Collects the chunks it rewrote into `chunks`, so the caller can build each one afterwards.
+ */
+export function hippyDynamicImport({ platform, chunks }) {
+  return {
+    name: 'hippy:dynamic-import',
+    enforce: 'pre',
+    async transform(code, id) {
+      if (id.includes('/node_modules/') || !code.includes('import(')) return null;
+
+      const matches = [...code.matchAll(DYNAMIC_IMPORT_RE)]
+        .map(match => ({ match, name: readMagicComment(match[1], 'webpackChunkName') }))
+        .filter(({ name }) => name);
+      if (!matches.length) return null;
+
+      // Resolve up front: the chunk build needs an absolute entry, and String.replace cannot
+      // await the resolver.
+      const replacements = new Map();
+      for (const { match, name } of matches) {
+        const resolved = await this.resolve(match[2], id);
+        if (!resolved) {
+          this.error(`cannot resolve dynamic import ${JSON.stringify(match[2])} from ${id}`);
+        }
+        chunks.set(name, { name, target: resolved.id });
+        const customPath = readMagicComment(match[1], 'customChunkPath') || '';
+        replacements.set(match[0], `__hippyLoadChunk(${JSON.stringify(name)}, ${JSON.stringify(customPath)})`);
+      }
+
+      let rewritten = code;
+      for (const [from, to] of replacements) {
+        rewritten = rewritten.split(from).join(to);
+      }
+      return { code: `${dynamicImportRuntime(platform)}\n${rewritten}`, map: null };
+    },
+  };
+}
+
+/**
+ * Generate the entry module for a child bundle and return its path.
+ *
+ * The child publishes its own namespace on the registry `__hippyLoadChunk` reads, which is how
+ * the two halves meet after native has evaluated the chunk in the shared global scope.
+ */
+export function writeChunkEntry({ name, target, cacheDir }) {
+  const code = `import * as __chunk from ${JSON.stringify(target)};\n`
+    + `var __hippyGlobal = ${GLOBAL_THIS_EXPR};\n`
+    + `(__hippyGlobal.${CHUNK_REGISTRY} || (__hippyGlobal.${CHUNK_REGISTRY} = {}))[${JSON.stringify(name)}] = __chunk;\n`;
+
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const entryPath = path.join(cacheDir, `chunk-${name}.js`);
+  fs.writeFileSync(entryPath, code);
+  return entryPath;
+}
+
 const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',

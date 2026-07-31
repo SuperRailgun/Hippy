@@ -50,12 +50,28 @@ function createEngine() {
     sceneBuilders: [],
     createdNodes: [],
     nativeCalls: [],
+    dynamicLoads: [],
     logs: [],
     errors: [],
   };
 
   const context = vm.createContext({});
   const run = (code, name) => vm.runInContext(code, context, { filename: name });
+
+  // `global.dynamicLoad` is how native fetches a child bundle and evaluates it in this same
+  // context (ContextifyModule::LoadUntrustedContent -> Scope::RunJS).
+  context.dynamicLoad = (url, ...rest) => {
+    const callback = rest[rest.length - 1];
+    record.dynamicLoads.push(url);
+    try {
+      const file = path.resolve(context.__HIPPYCURDIR__, path.basename(url));
+      run(fs.readFileSync(file, 'utf8'), path.basename(file));
+      if (typeof callback === 'function') callback(null);
+    } catch (err) {
+      if (typeof callback === 'function') callback(err);
+      else throw err;
+    }
+  };
 
   // Mirrors `RegisterGlobalObjectAndGlobalConfig`: native publishes the global object as `global`
   // and the device config as `__HIPPYNATIVEGLOBAL__`. Notably there is no window/document/self.
@@ -178,6 +194,23 @@ step('scene builder received nodes', () => {
   if (!sceneBuilders.some(b => b.built)) throw new Error('SceneBuilder.build() was never called');
 });
 
+// Child bundles are whatever sits next to the entry bundles; native loads them through the same
+// `dynamicLoad` path, so evaluating them here exercises the full round trip.
+const bundleDir = path.dirname(path.resolve(indexPath));
+const childBundles = fs.readdirSync(bundleDir)
+  .filter(f => f.endsWith('.js'))
+  .filter(f => ![path.basename(vendorPath), path.basename(indexPath)].includes(f));
+
+if (childBundles.length) {
+  step(`child bundles load via dynamicLoad (${childBundles.length})`, () => {
+    for (const file of childBundles) {
+      let failure = null;
+      engine.context.dynamicLoad(file, err => { failure = err; });
+      if (failure) throw new Error(`${file}: ${failure.message}`);
+    }
+  });
+}
+
 const label = `${path.basename(path.dirname(path.resolve(indexPath)))}/${path.basename(indexPath)}`;
 console.log(`\n=== ${label} ===`);
 for (const { label: name, ok, error } of results) {
@@ -185,9 +218,10 @@ for (const { label: name, ok, error } of results) {
   if (error) console.log(`        ${error.message}`);
 }
 
-const { sceneBuilders, createdNodes, nativeCalls, errors } = engine.record;
+const { sceneBuilders, createdNodes, nativeCalls, dynamicLoads, errors } = engine.record;
 console.log(`  -- SceneBuilder instances: ${sceneBuilders.length}, nodes created: ${createdNodes.length}, `
   + `native calls: ${nativeCalls.length}`);
+if (dynamicLoads.length) console.log(`  -- child bundles loaded: ${dynamicLoads.join(', ')}`);
 if (createdNodes.length) {
   // A translated node is `[nativeNode, refInfo]`; `nativeNode.name` is the native component name.
   const names = [...new Set(createdNodes.map(n => n?.[0]?.name).filter(Boolean))];

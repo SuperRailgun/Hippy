@@ -24,13 +24,16 @@ import { fileURLToPath } from 'node:url';
 import {
   hippyAssertClassicScript,
   hippyAssets,
+  hippyDynamicImport,
   hippyUnicodeEscape,
   hippyVendorReference,
+  writeChunkEntry,
   writeVendorEntry,
 } from './hippy-vite-plugin.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const demoDir = path.resolve(scriptDir, '../..');
+const cacheDir = path.join(demoDir, 'node_modules/.hippy-vite');
 const pkg = JSON.parse(fs.readFileSync(path.join(demoDir, 'package.json'), 'utf8'));
 
 /**
@@ -49,10 +52,10 @@ export const VENDOR_GLOBAL = 'hippyReactBase';
  */
 const TARGETS = {
   android: 'chrome57',
-  ios: 'safari11',
+  ios: 'safari8',
   ohos: 'chrome57',
-  'android_hermes': 'chrome41',
-  'ios_hermes': 'chrome41',
+  android_hermes: 'chrome41',
+  ios_hermes: 'chrome41',
 };
 
 function resolveAliases() {
@@ -60,10 +63,7 @@ function resolveAliases() {
   // Prefer the locally built @hippy/react over the published one, matching the webpack configs.
   const hippyReactPath = path.resolve(demoDir, '../../packages/hippy-react');
   if (fs.existsSync(path.resolve(hippyReactPath, 'dist/index.js'))) {
-    console.warn(`* Using the @hippy/react in ${hippyReactPath}`);
     aliases['@hippy/react'] = path.resolve(hippyReactPath, 'dist/index.js');
-  } else {
-    console.warn('* Using the @hippy/react defined in package.json');
   }
   return aliases;
 }
@@ -71,10 +71,12 @@ function resolveAliases() {
 /**
  * @param {object} options
  * @param {'android'|'ios'|'ohos'|'android_hermes'|'ios_hermes'} options.platform output directory / file suffix
- * @param {'vendor'|'index'} options.kind which half of the split to build
+ * @param {'vendor'|'index'|'chunk'} options.kind which artifact to build
+ * @param {Map<string, {name: string, target: string}>} [options.chunks]
+ *   for `index`, collects the child bundles discovered while transforming; for `chunk`, ignored
+ * @param {{name: string, target: string}} [options.chunk] the child bundle to build
  */
-export function createHippyConfig({ platform, kind }) {
-  const isVendor = kind === 'vendor';
+export function createHippyConfig({ platform, kind, chunks, chunk }) {
   // Hermes variants keep the platform suffix of their base platform in the file name.
   const suffix = platform.split('_')[0];
   const vendorReference = hippyVendorReference({
@@ -82,9 +84,26 @@ export function createHippyConfig({ platform, kind }) {
     globalName: VENDOR_GLOBAL,
   });
 
+  let entry;
+  let fileName;
+  if (kind === 'vendor') {
+    entry = writeVendorEntry({ modules: VENDOR_MODULES, globalName: VENDOR_GLOBAL, cacheDir });
+    fileName = `vendor.${suffix}.js`;
+  } else if (kind === 'chunk') {
+    entry = writeChunkEntry({ name: chunk.name, target: chunk.target, cacheDir });
+    fileName = `${chunk.name}.${suffix}.js`;
+  } else {
+    entry = path.resolve(demoDir, pkg.main);
+    fileName = `index.${suffix}.js`;
+  }
+
+  // Only the business bundle discovers child bundles; a child bundle that imports further
+  // children is out of scope here.
+  const isVendor = kind === 'vendor';
+
   return {
     mode: 'production',
-    logLevel: 'info',
+    logLevel: 'warn',
     // There is no HTML document on the native side; `public/` only exists for the web target.
     publicDir: false,
     resolve: {
@@ -100,10 +119,11 @@ export function createHippyConfig({ platform, kind }) {
       jsx: { runtime: 'classic' },
     },
     plugins: [
+      chunks ? hippyDynamicImport({ platform: suffix, chunks }) : null,
       hippyAssets({ inlineLimit: 8192 }),
       hippyUnicodeEscape(),
       hippyAssertClassicScript(),
-    ],
+    ].filter(Boolean),
     build: {
       outDir: path.join(demoDir, 'dist-vite', platform),
       emptyOutDir: false,
@@ -111,16 +131,10 @@ export function createHippyConfig({ platform, kind }) {
       minify: process.env.HIPPY_VITE_MINIFY !== 'false',
       reportCompressedSize: false,
       lib: {
-        entry: isVendor
-          ? writeVendorEntry({
-            modules: VENDOR_MODULES,
-            globalName: VENDOR_GLOBAL,
-            cacheDir: path.join(demoDir, 'node_modules/.hippy-vite'),
-          })
-          : path.resolve(demoDir, pkg.main),
+        entry,
         formats: ['iife'],
-        name: isVendor ? '__hippyVendorEntry' : '__hippyBusinessEntry',
-        fileName: () => `${isVendor ? 'vendor' : 'index'}.${suffix}.js`,
+        name: '__hippyEntry',
+        fileName: () => fileName,
       },
       rollupOptions: {
         external: isVendor ? [] : vendorReference.external,
