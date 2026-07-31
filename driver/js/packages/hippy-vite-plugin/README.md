@@ -7,39 +7,41 @@ Build Hippy native business bundles with Vite 8 instead of webpack.
 
 Written in TypeScript; `npm run build` emits `dist/` with declarations.
 
+An app is configured by an ordinary `vite.config.ts`:
+
 ```ts
-// hippy.config.ts
-import type { HippyOptions } from '@hippy/vite-plugin';
+import { hippy, HIPPY_VUE_COMPILER_OPTIONS } from '@hippy/vite-plugin';
+import vue from '@vitejs/plugin-vue';
+import { defineConfig } from 'vite';
 
-export default {
-  root: import.meta.dirname,
-  framework: 'react',          // 'react' | 'vue' | 'vue-next'
-  entry: 'src/main.js',
-  platforms: ['android', 'ios', 'ohos'],
-  // Extract modules the business bundle and its child bundles both use.
-  split: { modules: ['src/shared/util.ts'] },
-} satisfies HippyOptions;
-```
-
-```js
-import { buildHippy } from '@hippy/vite-plugin';
-import config from './hippy.config.mjs';
-
-await buildHippy(config);
-```
-
-```js
-import { createHippyDevServer } from '@hippy/vite-plugin/dev';
-
-const server = await createHippyDevServer({
-  ...config,
-  platform: 'android',
-  port: 38989,
-  strategy: 'rolldown-hmr',   // or 'live-reload'
+export default defineConfig({
+  server: { host: '192.168.1.20', ws: { host: '192.168.1.20' } },
+  plugins: [
+    vue({ template: { compilerOptions: HIPPY_VUE_COMPILER_OPTIONS } }),
+    hippy({
+      framework: 'vue-next',
+      entry: 'src/main-native.ts',
+      bundleName: 'Demo',
+      build: { platforms: ['android', 'ios', 'ohos'] },
+    }),
+  ],
 });
-await server.rebuild({ initial: true });
-server.watch();
 ```
+
+`vite` then serves a device; point it at `http://<host>:<port>/index.bundle`.
+
+Production is a separate command, because native loads a vendor bundle, then the business bundle,
+then child bundles on demand — several passes rather than the one `vite build` runs. It reads the
+same config, so aliases, `define` and plugins are declared once:
+
+```js
+import { hippyBuild } from '@hippy/vite-plugin';
+
+const { results } = await hippyBuild({ root: import.meta.dirname });
+```
+
+`buildHippy(options)` is the lower-level entry point for a project that would rather pass options
+directly than keep a Vite config.
 
 ## Why a bundle can be built at all
 
@@ -166,53 +168,51 @@ Running that late means the chunk's map is already final, so the escape map is c
 hand with `@ampproject/remapping`; each escape widens a line by five columns, and without this every
 mapping after it on that line would point five columns short.
 
-## HMR
+## Development, and HMR
 
-Two dev strategies, chosen with `strategy`:
+`hippy()` makes an unmodified Vite dev server serve a device. There is no separate bundler and no
+watch-and-rebuild loop: the device behaves like a browser that happens to have no ESM.
 
-| | `live-reload` (default) | `rolldown-hmr` |
-| --- | --- | --- |
-| on change | rebuilds, restarts the app | patches the changed module in place |
-| state | lost | kept |
-| built by | Vite | Rolldown directly |
-| output | same as production | registry-based dev bundle |
+1. It fetches **`/index.bundle`** once. That is the entire native-side payload: a `System.register`
+   loader, the two style globals, and a registration that starts the app.
+2. Everything else arrives **one module per request**, fetched with `global.dynamicLoad` — the same
+   native primitive child bundles use. The engine evaluates each response itself, so nothing here
+   depends on `eval` being available.
+3. On an edit Vite sends its usual HMR payload, and the changed module is re-imported in place.
 
-Both speak the `{type, data}` message shape `@hippy/debug-server-next` already uses with
-webpack-dev-server (`invalid` / `hash` / `ok` / `still-ok` / `errors`), plus `hmr:patch` and
-`hmr:reload`. Reloading is `Hippy.bridge.callNative('DevMenu', 'reload')` -- the same call
-`webpack-dev-server/client-src/utils/apply-reload.js` makes, and the only reload primitive native
-offers.
+Because the server is stock Vite, so is everything built on it: the module graph, `import.meta.hot`,
+and `@vitejs/plugin-vue`'s SFC hot reload, which keeps component state across an edit. The client in
+`serve/client.ts` speaks Vite's own `vite-hmr` protocol; only three things differ from the browser —
+re-importing goes through `System.import`, a full reload is `Hippy.bridge.callNative('DevMenu',
+'reload')` (the only reload native offers), and the socket waits for the `WebSocket` that Hippy's
+framework JS installs.
 
-### How module-level HMR is possible
+### The one piece of Vite internals
 
-Vite's build output is scope-hoisted into one flat scope, so there is no module to replace at
-runtime, and Vite exposes no way to reach the dev engine underneath. `rolldown/experimental`'s
-`dev()` does, so the HMR path bypasses Vite and passes the Hippy plugins to Rolldown directly. The
-trade is that Vite's own pipeline -- its CSS plugin, its asset handling -- does not run on that
-path, so it is development-only; production still builds through Vite.
+Modules are rewritten on their way out: `/@vite/client` is redirected, stylesheets are compiled to
+the rule AST, and the result is converted to `System.register`. That has to happen after
+`vite:import-analysis`, which is what rewrites bare specifiers to their served URLs and injects
+`import.meta.hot`. Vite appends that plugin after every user plugin, so `enforce: 'post'` is not late
+enough and no hook is — its `transform` is wrapped in place instead. Its absence is checked at
+startup, so a Vite upgrade that moves it fails loudly rather than shipping ESM to an engine that
+cannot parse it.
 
-Three things had to line up:
+### Duplicated singletons
 
-1. **`experimental.devMode`** makes Rolldown emit a bundle whose modules are registered with a
-   runtime object rather than hoisted. Undocumented, and the switch that makes any of this work.
-2. **`devMode.implement`** takes the runtime as source text. The default one is browser-only --
-   `document.createElement('script')`, `crypto.randomUUID()`, `location.reload()`, a hardcoded
-   `ws://localhost:3000` -- so `src/dev/hippy-runtime.ts` keeps Rolldown's module-graph half and
-   replaces only the transport.
-3. **The client id.** The engine keys its record of what each client already has on an id supplied
-   through `registerClient`. The default runtime invents a UUID the server never learns, so the
-   engine treats every client as unknown and returns `{type: 'Noop'}` — which is what makes this
-   look impossible from the outside. Owning the runtime means owning the id.
+Vue and Vue Router pass values between components through `provide`/`inject`, so a second copy of
+either silently breaks `useRoute()`. Pre-bundling inlines a dependency's imports unless they are
+optimizer entries in their own right — a CommonJS package that `require`s `vue-router` ends up with
+a private copy. List them in `optimizeDeps.include` (and pin `vue-router` to its ESM build) so every
+importer shares one instance. The production build does the same thing through the vendor registry.
 
-A patch is a classic script calling `__rolldown_runtime__.registerGraph(...)` and
-`registerFactory(...)`, so the device applies it with an indirect `eval`, in the global scope where
-the runtime lives. If that throws, the client falls back to a full reload.
+### The bundle-based dev server
 
-### Still missing
-
-React Fast Refresh. `import.meta.hot.accept` is wired, so a module that accepts its own updates is
-re-executed, but React component state is only preserved with a refresh boundary. Rolldown exports
-`viteReactRefreshWrapperPlugin`, which is the likely path.
+`createHippyDevServer` from `@hippy/vite-plugin/dev` is the older path, still used by
+`hippy-react-demo`. It builds the real bundles on every change and either restarts the app
+(`live-reload`) or patches modules through Rolldown's dev engine (`rolldown-hmr`), speaking the
+`{type, data}` protocol `@hippy/debug-server-next` uses with webpack-dev-server. Prefer `hippy()`
+for new projects: it is less machinery and gives framework HMR for free. React Fast Refresh is
+wired on neither path yet.
 
 ## Options
 
@@ -236,7 +236,19 @@ re-executed, but React component state is only preserved with a refresh boundary
 | `sourcemap` / `minify` | by mode | |
 | `configure` | — | last-chance hook over the generated Vite config |
 
-Dev server only:
+`hippy()` (a Vite plugin, so it takes the app's own options rather than these):
+
+| option | default | notes |
+| --- | --- | --- |
+| `entry` | — | required, relative to the Vite root |
+| `framework` | — | supplies the build preset |
+| `bundleName` | `Demo` | app name registered before the entry has loaded |
+| `bundlePath` | `/index.bundle` | where the device fetches the bootstrap |
+| `baseUrl` | request `Host` | origin the device uses for module URLs |
+| `platform` | `android` | overridden by `?platform=` on the bootstrap URL |
+| `build` | — | options passed to `hippyBuild` |
+
+`createHippyDevServer` only:
 
 | option | default | notes |
 | --- | --- | --- |

@@ -1,47 +1,73 @@
-# Building this demo's native bundles with Vite 8
+# Building and serving this demo with Vite 8
 
-An opt-in Vite 8 pipeline for `hippy-vue-next-demo`, running alongside the existing webpack 4
-configs in `scripts/`. Nothing about the webpack path changes.
+An opt-in Vite 8 pipeline for `hippy-vue-next-demo`, alongside the existing webpack 4 configs in
+`scripts/`. Nothing about the webpack path changes.
 
 ```bash
-npm run vite:build      # vendor + index + child bundles for android, ios, ohos -> dist-vite/
-npm run vite:verify     # run every built bundle through an emulated Hippy engine
-npm run vite:dev        # serve and watch, reloading the app on change
-npm run vite:dev:hmr    # same, but patching changed modules in place
+npm run vite:dev          # Vite dev server; point the device at /index.bundle
+npm run vite:build        # vendor + index + child bundles for android, ios, ohos -> dist-vite/
+npm run vite:verify       # run the built bundles through an emulated Hippy engine
+npm run vite:verify:dev   # do the same against the dev server, including an HMR edit
 ```
 
-The machinery lives in [`@hippy/vite-plugin`](../../../../packages/hippy-vite-plugin). This demo
-uses the `vue-next` preset: `@vitejs/plugin-vue` with Hippy's `hoistStatic: false` / auto-span
-transforms, and the CSS pipeline that compiles styles into `global.__HIPPY_VUE_STYLES__`.
+Everything is configured by [`vite.config.mjs`](../../vite.config.mjs) — an ordinary Vite config.
+`@vitejs/plugin-vue` is declared there like in any Vue project, with the compiler options Hippy
+needs; `hippy()` adds the device server and carries the build settings.
 
 ```js
-// hippy.config.mjs
-export default {
-  root: demoDir,
-  framework: 'vue-next',
-  entry: pkg.nativeMain,
-  platforms: ['android', 'ios', 'ohos'],
-  alias: resolveAliases(),   // prefer locally built @hippy/vue-next, as the webpack configs do
-  define: { __VUE_PROD_DEVTOOLS__: false },
-};
+export default defineConfig({
+  server: { host, port, ws: { host } },
+  resolve: { alias: { ... }, dedupe: singletons },
+  optimizeDeps: { include: singletons },
+  plugins: [
+    vue({ template: { compilerOptions: HIPPY_VUE_COMPILER_OPTIONS } }),
+    hippy({
+      framework: 'vue-next',
+      entry: 'src/main-native.ts',
+      bundleName: 'Demo',
+      build: { platforms: ['android', 'ios', 'ohos'] },
+    }),
+  ],
+});
 ```
 
-Point the device at `http://<host>:38989/index.bundle`. See the React demo's Vite README and the
-package README for verification details, HMR notes, and how each webpack piece is replaced.
+Two things in there are Hippy-specific and worth knowing about.
+
+`server.host` and `server.ws.host` must be an address the **device** can reach; the default
+loopback address resolves to the phone itself. Set `DEV_HOST` to your machine's LAN address.
+
+`singletons` names the packages that must exist exactly once. Vue and Vue Router hand values between
+components through `provide`/`inject`, so a second copy makes `useRoute()` come back empty — which
+is exactly what happens by default, because the dependency pre-bundler inlines them into
+`@hippy/vue-router-next-history` rather than sharing them.
+
+## Development
+
+`npm run vite:dev` starts a normal Vite server. The device fetches `/index.bundle` once — a module
+loader plus a registration that starts the app — and then pulls the app in one module per request.
+An edit is handled by Vite's own HMR, so `@vitejs/plugin-vue` reloads the changed SFC in place and
+component state survives.
 
 ## Verification
 
-`npm run vite:verify` runs the same emulated Hippy engine as the React demo. All three platforms
-pass:
+`vite:verify:dev` emulates a device against the dev server: it evaluates the bootstrap in a `vm`
+with the real core JS from `driver/js/lib`, serves `dynamicLoad` over HTTP, implements the native
+`websocket` module so the HMR socket is the same one a device would use, then edits a component.
 
 ```
-  PASS  vendor bundle evaluates
-  PASS  vendor publishes the shared registry
-  PASS  business bundle evaluates
-  PASS  business bundle registers the app
-  PASS  native loadInstance renders a scene
-  PASS  scene builder received nodes
-  PASS  child bundles load via dynamicLoad (2)
-  -- SceneBuilder instances: 2, nodes created: 88
-  -- node types rendered: View, Image, Text, ListView, ListViewItem
+  PASS  bootstrap is a classic script
+  PASS  bootstrap carries the module loader
+  PASS  bootstrap registers the app
+  PASS  app renders through SceneBuilder  -- 88 nodes
+  PASS  modules are fetched individually over HTTP  -- 83 requests
+  PASS  served modules are System.register scripts
+  PASS  modules import the Hippy dev client, not Vite's browser one
+  PASS  stylesheets arrive as parsed rules
+  PASS  dev client connected to the HMR socket
+  PASS  an edit produces a hot update  -- /src/components/demo/demo-button.vue
+  PASS  the app was patched rather than restarted
 ```
+
+`vite:verify` does the same for the production bundles, which render the same 88 nodes
+(`View`, `Image`, `Text`, `ListView`, `ListViewItem`) and load both child bundles through
+`dynamicLoad`.
