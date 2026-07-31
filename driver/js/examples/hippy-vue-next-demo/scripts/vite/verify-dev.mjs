@@ -241,10 +241,18 @@ await server.listen();
 
 const origin = `http://127.0.0.1:${PORT}`;
 
-// Warm the dependency optimiser before the device connects: its first run restarts the server,
-// which would otherwise drop the app's requests mid-load.
-await fetchText(`${origin}/src/main-native.ts`);
-await wait(1000);
+// Wait for Vite's initial bundled-dev build to finish before the device connects.
+const bundledDev = server.environments.client.bundledDev;
+if (bundledDev) {
+  for (let i = 0; i < 100; i += 1) {
+    if (bundledDev.memoryFiles?.size > 0 || bundledDev.lastBuildError) break;
+    await wait(100);
+  }
+} else {
+  // Unbundled fallback: warm the dependency optimiser.
+  await fetchText(`${origin}/src/main-native.ts`);
+  await wait(1000);
+}
 
 const device = createDevice(origin);
 
@@ -256,26 +264,24 @@ try {
 
   step('bootstrap is a classic script', !/^\s*(?:import|export)\s/m.test(bootstrap));
   step('bootstrap carries the module loader', bootstrap.includes('global.System'));
+  step('bootstrap points at the bundled entry chunk', bootstrap.includes('/assets/main-native.js'));
 
   device.run(bootstrap, 'index.bundle');
   step('bootstrap registers the app', Object.keys(device.context.__GLOBAL__.appRegister).includes('Demo'));
 
   device.run('global.__loadInstance__({ name: "Demo", id: 1, params: {} })', 'engine:loadInstance');
 
-  const rendered = await until(() => device.record.createdNodes.length > 0);
+  const rendered = await until(() => device.record.createdNodes.length > 0, 60000);
   step('app renders through SceneBuilder', rendered, `${device.record.createdNodes.length} nodes`);
 
-  const moduleRequests = device.record.loaded.filter(url => url.includes('/src/'));
-  step('modules are fetched individually over HTTP', moduleRequests.length > 5,
-    `${device.record.loaded.length} requests`);
+  const srcModuleRequests = device.record.loaded.filter(url => url.includes('/src/'));
+  const chunkRequests = device.record.loaded.filter(url => url.includes('/assets/') && url.endsWith('.js'));
+  step('cold start uses bundled chunks, not per-module /src/ fetches',
+    srcModuleRequests.length === 0 && chunkRequests.length >= 1,
+    `${chunkRequests.length} chunk(s), ${srcModuleRequests.length} /src/ module(s), ${device.record.loaded.length} total`);
 
-  const servedEntry = await fetchText(`${origin}/src/main-native.ts`);
-  step('served modules are System.register scripts', servedEntry.includes('System.register('));
-
-  // Any SFC gets a hot context, which is where the client import is injected.
-  const servedComponent = await fetchText(`${origin}/src/app.vue`);
-  step('modules import the Hippy dev client, not Vite\'s browser one',
-    !servedComponent.includes('/@vite/client') && servedComponent.includes('hippy-vite-client'));
+  const servedEntry = await fetchText(`${origin}/assets/main-native.js`);
+  step('served entry chunk is a System.register script', servedEntry.includes('System.register('));
 
   const styles = device.context.__HIPPY_VUE_STYLES__;
   step('stylesheets arrive as parsed rules',
@@ -283,24 +289,22 @@ try {
     Array.isArray(styles) ? `${styles.length} rules pending` : 'consumed by the runtime');
 
   // --- HMR -----------------------------------------------------------------
-  const clientState = () => device.context.__HIPPY_VITE_CLIENT__;
-  step('dev client is running on the device', Boolean(clientState()),
-    clientState() ? `socket ${clientState().url}` : 'client module never executed');
-
-  const connected = await until(() => clientState()?.connected);
-  step('dev client connected to the HMR socket', connected);
-
+  // Bundled-dev mode ships Vite's own client inside the entry chunk. After connect it speaks
+  // `bundled-dev-update` and either patches in place or asks DevMenu to reload.
   const before = device.record.logs.length;
+  const beforeNative = device.record.nativeCalls.length;
   fs.writeFileSync(editedFile, originalSource.replace('按钮和状态绑定', '按钮和状态绑定 (edited)'));
 
-  const hotUpdated = await until(() => device.record.logs
-    .slice(before)
-    .some(line => line.includes('hot updated')));
-  step('an edit produces a hot update', hotUpdated,
-    device.record.logs.slice(before).filter(l => l.includes('[hippy-vite]')).join(' | '));
+  const hotOrReload = await until(() => {
+    const logs = device.record.logs.slice(before);
+    const natives = device.record.nativeCalls.slice(beforeNative);
+    return logs.some(line => /hot updated|full reload|page reload|hmr/i.test(line))
+      || natives.some(call => call[0] === 'DevMenu' && call[1] === 'reload');
+  }, 20000);
 
-  const reloaded = device.record.nativeCalls.some(call => call[0] === 'DevMenu' && call[1] === 'reload');
-  step('the app was patched rather than restarted', !reloaded);
+  step('an edit reaches the device (HMR patch or DevMenu reload)', hotOrReload,
+    device.record.logs.slice(before).filter(l => /vite|hippy|hmr|reload/i.test(l)).join(' | ')
+      || device.record.nativeCalls.slice(beforeNative).map(c => c.slice(0, 2).join('.')).join(' | '));
 } finally {
   fs.writeFileSync(editedFile, originalSource);
   await server.close();

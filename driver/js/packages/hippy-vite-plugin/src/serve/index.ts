@@ -20,6 +20,7 @@
 
 import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
+import { bundledEntryFileName, hippyBundledDev } from './bundled.ts';
 import { HIPPY_CLIENT_ID, HIPPY_CLIENT_RUNTIME } from './client.ts';
 import { renderIndexBundle } from './entry.ts';
 import { hippyModuleTransform } from './transform.ts';
@@ -41,19 +42,25 @@ export interface HippyServeOptions extends ModuleTransformOptions {
   baseUrl?: string;
   /** Platform published as `__PLATFORM__`; overridden by `?platform=` on the bootstrap URL. */
   platform?: string;
+  /**
+   * Use Vite's experimental bundled-dev mode (`experimental.bundledDev` /
+   * `--experimental-bundle`). Defaults to on: the device fetches one pre-bundled entry chunk
+   * instead of one request per source module.
+   */
+  bundledDev?: boolean;
 }
 
 /**
  * Serve a Hippy app from a stock Vite dev server.
  *
- * The device fetches one bootstrap (`/index.bundle`) and then loads the app module by module over
- * HTTP, exactly as a browser would. Everything Vite does in between is untouched, which is the
- * whole point: the module graph, `import.meta.hot` and framework HMR (`@vitejs/plugin-vue`'s SFC
- * reload) work here because they are Vite's, not a reimplementation.
+ * By default this enables Vite's experimental bundled-dev mode so cold start is a handful of chunk
+ * requests rather than one per module. HMR still goes through Vite's own client (adapted for the
+ * engine in `bundled.ts` / `client.ts`).
  */
 export function hippyServe(options: HippyServeOptions): Plugin[] {
   const bundlePath = options.bundlePath ?? '/index.bundle';
   const bundleName = options.bundleName ?? 'Demo';
+  const useBundledDev = options.bundledDev !== false;
 
   let config: ResolvedConfig;
 
@@ -88,14 +95,18 @@ export function hippyServe(options: HippyServeOptions): Plugin[] {
           ?? config.server.origin
           ?? `http://${req.headers.host ?? 'localhost'}`;
         const base = config.base === '/' ? '' : config.base.replace(/\/$/, '');
-        const entry = options.entry.replace(/^\.?\//, '');
+
+        const entryPath = useBundledDev || config.experimental?.bundledDev
+          ? bundledEntryFileName(options.entry)
+          : options.entry.replace(/^\.?\//, '');
 
         const body = renderIndexBundle({
           bundleName,
-          entryUrl: `${origin}${base}/${entry}`,
+          entryUrl: `${origin}${base}/${entryPath}`,
           baseUrl: `${origin}${base}`,
           // Hippy's debug URLs already carry the platform; honour it so one server serves both.
           platform: url.searchParams.get('platform') ?? options.platform ?? 'android',
+          bundled: useBundledDev || Boolean(config.experimental?.bundledDev),
           env: {
             MODE: config.mode,
             DEV: true,
@@ -126,7 +137,14 @@ export function hippyServe(options: HippyServeOptions): Plugin[] {
     },
   };
 
-  return [serve, hippyModuleTransform(options)];
+  const plugins: Plugin[] = [serve];
+  if (useBundledDev) {
+    plugins.push(...hippyBundledDev(options));
+  }
+  // Still registered under bundledDev so its configResolved can no-op cleanly; under unbundled
+  // mode it wraps vite:import-analysis.
+  plugins.push(hippyModuleTransform(options));
+  return plugins;
 }
 
 /**
@@ -160,6 +178,11 @@ export { renderBanner, renderIndexBundle } from './entry.ts';
 export { hippyModuleTransform } from './transform.ts';
 export type { ModuleTransformOptions } from './transform.ts';
 export { SYSTEMJS_RUNTIME } from './systemjs.ts';
+export {
+  bundledEntryFileName,
+  hippyBundledDev,
+  renderBundledShims,
+} from './bundled.ts';
 
 /** Resolve an entry that was given as an absolute path back to a root-relative one. */
 export function toRootRelativeEntry(root: string, entry: string): string {

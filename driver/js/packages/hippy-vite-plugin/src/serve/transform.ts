@@ -44,21 +44,18 @@ const STYLE_CSS_RE = /^const __vite__css = (.+)$/m;
 /**
  * Turn each module Vite serves into something a Hippy engine can execute.
  *
- * Vite hands the browser ES modules; the engines have no ESM at all. So every module gets one last
- * pass on its way out: its `/@vite/client` import is pointed at the Hippy client, any stylesheet is
- * compiled into the rule AST the runtime matches against, and the whole thing is rewritten into
- * `System.register(...)` for the loader in `systemjs.ts`.
+ * Used only when `experimental.bundledDev` is off. With bundledDev, Rolldown emits ESM chunks into
+ * memory and `serve/bundled.ts` converts those on the way out instead — wrapping
+ * `vite:import-analysis` during the Rolldown pass would SystemJS-encode every module *before*
+ * bundling and break the graph.
  *
  * This has to happen *after* `vite:import-analysis`, which is the hook that rewrites bare
  * specifiers to their served URLs and injects `import.meta.hot`. Vite appends that plugin after
  * every user plugin, so `enforce: 'post'` is not late enough and there is no hook that is — the
- * plugin's `transform` is wrapped in place instead. It is the one piece of Vite internals this
- * depends on, and it is checked at startup so a Vite upgrade that moves it fails loudly here
- * rather than shipping ESM to a device that cannot parse it.
+ * plugin's `transform` is wrapped in place instead.
  */
 export function hippyModuleTransform(options: ModuleTransformOptions = {}): Plugin {
   const compileCss = options.css !== false;
-  // Previous hash per stylesheet, so an edited style chunk can dispose the rules it replaces.
   const styleHashes = new Map<string, string>();
   let parser: StyleParser | null = null;
   let base = '/';
@@ -69,6 +66,9 @@ export function hippyModuleTransform(options: ModuleTransformOptions = {}): Plug
 
     configResolved(config: ResolvedConfig) {
       base = config.base ?? '/';
+
+      // Bundled mode converts finished chunks at serve time; leave the Rolldown graph as ESM.
+      if (config.experimental?.bundledDev) return;
 
       const importAnalysis = config.plugins.find(plugin => plugin.name === 'vite:import-analysis');
       if (!importAnalysis) {

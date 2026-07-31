@@ -19,6 +19,7 @@
  */
 
 import { HIPPY_GLOBAL_DISPOSE_STYLE_NAME, HIPPY_GLOBAL_STYLE_NAME } from '../plugins/css.ts';
+import { renderBundledShims } from './bundled.ts';
 import { SYSTEMJS_RUNTIME } from './systemjs.ts';
 
 export interface IndexBundleOptions {
@@ -30,20 +31,25 @@ export interface IndexBundleOptions {
   baseUrl: string;
   platform: string;
   env?: Record<string, unknown>;
+  /**
+   * When true, include shims the Vite bundled-dev client expects (`location`, `document`, and a
+   * WebSocket MessageEvent normaliser). Bundled mode is the default for `hippy()`.
+   */
+  bundled?: boolean;
 }
 
 /**
  * The bundle the device loads once, which then pulls the app in over HTTP.
  *
- * This is the whole of what native ships in development: a module loader, the two style globals,
- * and a registration that starts the app. Everything else is fetched per module from the Vite dev
- * server, so an edit never rebuilds a bundle.
+ * Under Vite's experimental bundled-dev mode the entry URL is a single pre-bundled chunk
+ * (`/assets/<entry>.js`) rather than the raw source module; the loader and registration below are
+ * the same either way.
  *
  * `Hippy.register.regist` is taken over deliberately. Native calls into the registration below as
  * soon as this script has been evaluated, but the app's own `regist` call only happens later, when
- * `main-native.ts` has finished loading over HTTP. By then native has moved on, so the second
- * registration would never be invoked; replacing it with a call that replays the stored
- * `superProps` is what lets the app start unmodified.
+ * the entry has finished loading over HTTP. By then native has moved on, so the second registration
+ * would never be invoked; replacing it with a call that replays the stored `superProps` is what
+ * lets the app start unmodified.
  */
 export function renderIndexBundle({
   bundleName,
@@ -51,9 +57,11 @@ export function renderIndexBundle({
   baseUrl,
   platform,
   env = {},
+  bundled = true,
 }: IndexBundleOptions): string {
   return `${SYSTEMJS_RUNTIME}
 ${renderBanner({ baseUrl, platform, env })}
+${bundled ? renderBundledShims() : ''}
 (function () {
   var global = (0,eval)("this");
   var superProps = null;
