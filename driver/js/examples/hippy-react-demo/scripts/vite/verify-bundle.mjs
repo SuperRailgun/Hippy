@@ -1,0 +1,198 @@
+/*
+ * Tencent is pleased to support the open source community by making
+ * Hippy available.
+ *
+ * Copyright (C) 2017-2026 THL A29 Limited, a Tencent company.
+ * All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Run a pair of Hippy bundles the way the native side would, and report what the business code
+ * did.
+ *
+ * This emulates the contract implemented by `Scope::RunScript` and `Scope::LoadInstance`:
+ * every bundle is evaluated as a classic script in one shared global scope, then native calls
+ * `global.__loadInstance__`. The Hippy core JS from `driver/js/lib` is reused verbatim so the
+ * globals the business bundle sees are the real ones; only the pieces that are C++ bindings in
+ * production (SceneBuilder, the bridge, timers) are replaced with recorders.
+ *
+ * Usage: node ./scripts/vite/verify-bundle.mjs <vendor.js> <index.js>
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const libDir = path.resolve(scriptDir, '../../../../lib');
+
+const [vendorPath, indexPath] = process.argv.slice(2);
+if (!vendorPath || !indexPath) {
+  console.error('usage: node ./scripts/vite/verify-bundle.mjs <vendor.js> <index.js>');
+  process.exit(1);
+}
+
+function createEngine() {
+  const record = {
+    sceneBuilders: [],
+    createdNodes: [],
+    nativeCalls: [],
+    logs: [],
+    errors: [],
+  };
+
+  const context = vm.createContext({});
+  const run = (code, name) => vm.runInContext(code, context, { filename: name });
+
+  // Mirrors `RegisterGlobalObjectAndGlobalConfig`: native publishes the global object as `global`
+  // and the device config as `__HIPPYNATIVEGLOBAL__`. Notably there is no window/document/self.
+  run('globalThis.global = globalThis;', 'engine:global');
+  context.__HIPPYNATIVEGLOBAL__ = {
+    OS: 'android',
+    Platform: { OS: 'android', APILevel: 30, SDKVersion: '3.3.8', Localization: { country: 'CN', language: 'zh', direction: 0 } },
+    Dimensions: {
+      windowPhysicalPixels: { width: 1080, height: 1920, scale: 3, fontScale: 1, statusBarHeight: 60, navigationBarHeight: 0 },
+      screenPhysicalPixels: { width: 1080, height: 1920, scale: 3, fontScale: 1, statusBarHeight: 60, navigationBarHeight: 0 },
+    },
+  };
+  context.__HIPPYCURDIR__ = path.dirname(path.resolve(vendorPath));
+  context.console = {
+    log: (...a) => record.logs.push(a.join(' ')),
+    warn: (...a) => record.logs.push(a.join(' ')),
+    info: (...a) => record.logs.push(a.join(' ')),
+    error: (...a) => record.errors.push(a.join(' ')),
+    debug: () => {},
+  };
+  context.setTimeout = setTimeout;
+  context.clearTimeout = clearTimeout;
+  context.setInterval = setInterval;
+  context.clearInterval = clearInterval;
+  context.requestIdleCallback = cb => setTimeout(() => cb({ timeRemaining: () => 10 }), 0);
+  context.cancelIdleCallback = clearTimeout;
+  context.Hippy = {};
+
+  // Real Hippy core JS: app registration, event bus and the __loadInstance__ entry point.
+  run(fs.readFileSync(path.join(libDir, 'global/Others.js'), 'utf8'), 'lib/global/Others.js');
+  run('__GLOBAL__.appRegister = {}; __GLOBAL__.jsModuleList = {};', 'lib/global/android/global.js');
+  run(fs.readFileSync(path.join(libDir, 'global/Platform.js'), 'utf8'), 'lib/global/Platform.js');
+  run(fs.readFileSync(path.join(libDir, 'global/Event.js'), 'utf8'), 'lib/global/Event.js');
+
+  // C++ bindings, replaced with recorders.
+  context.Hippy.device.window = { width: 360, height: 640, scale: 3, statusBarHeight: 20 };
+  context.Hippy.device.screen = { width: 360, height: 640, scale: 3, statusBarHeight: 20 };
+  context.Hippy.device.pixelRatio = 3;
+  context.Hippy.bridge = {
+    callNative: (...args) => record.nativeCalls.push(args),
+    callNativeWithPromise: (...args) => {
+      record.nativeCalls.push(args);
+      return Promise.resolve();
+    },
+  };
+  context.Hippy.document = {
+    createNode: () => {},
+    updateNode: () => {},
+    deleteNode: () => {},
+    flushBatch: () => {},
+    endBatch: () => {},
+    callUIFunction: (...args) => record.nativeCalls.push(['callUIFunction', ...args]),
+    sendRenderError: (err) => { if (err) throw err; },
+  };
+  context.Hippy.SceneBuilder = class SceneBuilder {
+    constructor(rootViewId) {
+      this.rootViewId = rootViewId;
+      record.sceneBuilders.push(this);
+    }
+
+    create(nodes) {
+      record.createdNodes.push(...nodes);
+      return this;
+    }
+
+    update() { return this; }
+    delete() { return this; }
+    move() { return this; }
+    addEventListener() { return this; }
+    removeEventListener() { return this; }
+    build() { this.built = true; return this; }
+  };
+
+  return { context, run, record };
+}
+
+const engine = createEngine();
+const results = [];
+
+function step(label, fn) {
+  try {
+    fn();
+    results.push({ label, ok: true });
+  } catch (err) {
+    results.push({ label, ok: false, error: err });
+  }
+}
+
+step('vendor bundle evaluates', () => {
+  engine.run(fs.readFileSync(vendorPath, 'utf8'), path.basename(vendorPath));
+});
+
+step('vendor publishes the shared registry', () => {
+  const keys = engine.run('Object.keys((0,eval)("this").hippyReactBase || (0,eval)("this").__hippyVendorRegistry || {})', 'check');
+  if (!keys || !keys.length) throw new Error('no shared module registry found on global');
+});
+
+step('business bundle evaluates', () => {
+  engine.run(fs.readFileSync(indexPath, 'utf8'), path.basename(indexPath));
+});
+
+step('business bundle registers the app', () => {
+  const names = engine.run('Object.keys(__GLOBAL__.appRegister)', 'check');
+  if (!names.includes('Demo')) {
+    throw new Error(`expected app "Demo" to be registered, got [${names.join(', ')}]`);
+  }
+});
+
+step('native loadInstance renders a scene', () => {
+  engine.run('global.__loadInstance__({ name: "Demo", id: 1, params: {} })', 'engine:loadInstance');
+});
+
+// hippy-react flushes its node batch in a microtask, so let the queue drain before asserting.
+await new Promise(resolve => setTimeout(resolve, 50));
+
+step('scene builder received nodes', () => {
+  const { sceneBuilders, createdNodes } = engine.record;
+  if (!sceneBuilders.length) throw new Error('no SceneBuilder was constructed');
+  if (!createdNodes.length) throw new Error('SceneBuilder.create() was never called with nodes');
+  if (!sceneBuilders.some(b => b.built)) throw new Error('SceneBuilder.build() was never called');
+});
+
+const label = `${path.basename(path.dirname(path.resolve(indexPath)))}/${path.basename(indexPath)}`;
+console.log(`\n=== ${label} ===`);
+for (const { label: name, ok, error } of results) {
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}`);
+  if (error) console.log(`        ${error.message}`);
+}
+
+const { sceneBuilders, createdNodes, nativeCalls, errors } = engine.record;
+console.log(`  -- SceneBuilder instances: ${sceneBuilders.length}, nodes created: ${createdNodes.length}, `
+  + `native calls: ${nativeCalls.length}`);
+if (createdNodes.length) {
+  // A translated node is `[nativeNode, refInfo]`; `nativeNode.name` is the native component name.
+  const names = [...new Set(createdNodes.map(n => n?.[0]?.name).filter(Boolean))];
+  console.log(`  -- node types rendered: ${names.join(', ')}`);
+}
+if (errors.length) console.log(`  -- console.error output: ${errors.slice(0, 3).join(' | ')}`);
+
+process.exit(results.every(r => r.ok) ? 0 : 1);
