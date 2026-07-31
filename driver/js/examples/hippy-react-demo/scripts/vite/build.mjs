@@ -18,17 +18,23 @@
  * limitations under the License.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { createHippyConfig } from './hippy-vite.config.mjs';
 
-const platforms = process.argv.slice(2);
+const args = process.argv.slice(2);
+const watch = args.includes('--watch');
+const platforms = args.filter(a => !a.startsWith('--'));
 if (!platforms.length) {
-  console.error('usage: node ./scripts/vite/build.mjs <platform> [...platforms]');
+  console.error('usage: node ./scripts/vite/build.mjs <platform> [...platforms] [--watch]');
   process.exit(1);
 }
 
-const started = Date.now();
-for (const platform of platforms) {
+const demoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+async function buildPlatform(platform) {
   // The vendor bundle must be built first: the business build resolves the shared packages
   // against it rather than bundling its own copies.
   await build({ configFile: false, ...createHippyConfig({ platform, kind: 'vendor' }) });
@@ -41,7 +47,47 @@ for (const platform of platforms) {
     await build({ configFile: false, ...createHippyConfig({ platform, kind: 'chunk', chunk }) });
   }
 
-  const built = ['vendor', 'index', ...[...chunks.keys()]];
-  console.log(`${platform}: ${built.join(', ')}`);
+  console.log(`${platform}: ${['vendor', 'index', ...chunks.keys()].join(', ')}`);
 }
-console.log(`\nhippy vite build finished in ${Date.now() - started}ms`);
+
+async function buildAll() {
+  const started = Date.now();
+  for (const platform of platforms) {
+    await buildPlatform(platform);
+  }
+  console.log(`hippy vite build finished in ${Date.now() - started}ms\n`);
+}
+
+await buildAll();
+
+if (watch) {
+  // A full rebuild takes a couple of hundred milliseconds, so there is nothing to gain from
+  // incremental rebuilds; re-running everything keeps the vendor/index/chunk order correct.
+  let timer = null;
+  let building = false;
+  let queued = false;
+
+  const rebuild = async () => {
+    if (building) {
+      queued = true;
+      return;
+    }
+    building = true;
+    try {
+      await buildAll();
+    } catch (err) {
+      console.error(err);
+    }
+    building = false;
+    if (queued) {
+      queued = false;
+      rebuild();
+    }
+  };
+
+  fs.watch(path.join(demoDir, 'src'), { recursive: true }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(rebuild, 50);
+  });
+  console.log('watching src/ for changes; serve the output with `npx hippy-debug`');
+}
