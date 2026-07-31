@@ -27,10 +27,15 @@
     "vite": "^8.0.0"
   },
   "dependencies": {
-    "magic-string": "^0.30.17",
-    "@ampproject/remapping": "^2.3.0"
+    "@ampproject/remapping": "^2.3.0",
+    "magic-string": "^0.30.17"
   },
   "devDependencies": {
-    "vite": "^8.2.0"
+    "@hippy/vue-next-style-parser": "file:../hippy-vue-next-style-parser",
+    "vite": "^8.2.0",
+    "ws": "^8.21.1"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
   }
 }

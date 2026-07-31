@@ -18,11 +18,9 @@
  * limitations under the License.
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { buildPlatform } from '../build.js';
 import { resolveHippyOptions } from '../config.js';
 import { createUpdateStrategy } from './strategies.js';
 
@@ -124,6 +122,7 @@ export async function createHippyDevServer(options) {
     bundleDir,
     url: `http://${host}:${port}`,
     platform,
+    bundleName: resolved.bundleName ?? `index.${platform.split('_')[0]}.js`,
     strategy: strategy.name,
     clientCount: () => clients.size,
     rebuild,
@@ -158,9 +157,4 @@ async function importWebSocketServer() {
   }
 }
 
-export { createUpdateStrategy };
-export { hashFiles } from './strategies.js';
-
-export function contentHash(input) {
-  return crypto.createHash('sha256').update(input).digest('hex').slice(0, 16);
-}
+export { createUpdateStrategy, hashFiles } from './strategies.js';

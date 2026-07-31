@@ -36,7 +36,7 @@ server.watch();
 console.log(`hippy vite dev server: ${server.url}`);
 console.log(`  platform  ${server.platform}`);
 console.log(`  strategy  ${server.strategy}`);
-console.log(`  bundle    ${server.url}/index.${platform.split('_')[0]}.js`);
+console.log(`  bundle    ${server.url}/${server.bundleName}`);
 console.log(`  hash      ${hash}`);
 console.log('watching src/ for changes');
 

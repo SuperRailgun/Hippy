@@ -125,8 +125,13 @@ export function hippyCss(options = {}) {
   let parser = null;
   let sourcemap = false;
 
-  return {
-    name: 'hippy:css',
+  /**
+   * Pass 1 runs before Vite resolves imports, so the marker is on the specifier by the time the
+   * stylesheet is loaded.
+   */
+  const rewriteImports = {
+    name: 'hippy:css-imports',
+    enforce: 'pre',
 
     configResolved(config) {
       sourcemap = Boolean(config.build?.sourcemap);
@@ -146,17 +151,8 @@ export function hippyCss(options = {}) {
 `;
     },
 
-    async transform(code, id) {
-      // Pass 2: a stylesheet we marked on the way in.
-      if (id.includes(INLINE_QUERY)) {
-        parser ??= await loadStyleParser();
-        const css = unwrapInlineCss(code);
-        const source = options.transformCss ? await options.transformCss(css, id) : css;
-        const ast = compileHippyStyle(source, { ...parser, hash: hippyStyleHash(source) });
-        return { code: `export default ${JSON.stringify(ast)};`, map: null };
-      }
-
-      if (!filter(id)) return null;
+    transform(code, id) {
+      if (id.includes(INLINE_QUERY) || !filter(id)) return null;
 
       // A stylesheet that reached us without the marker would be handed to the engine as CSS
       // text, which it has no way to apply. Fail loudly instead.
@@ -165,7 +161,6 @@ export function hippyCss(options = {}) {
           + 'it would be emitted as CSS text, which the native side cannot use.');
       }
 
-      // Pass 1: rewrite stylesheet imports in a JS/TS/Vue module.
       if (!code.includes('import ')) return null;
 
       const magic = new MagicString(code);
@@ -198,6 +193,28 @@ export function hippyCss(options = {}) {
       };
     },
   };
+
+  /**
+   * Pass 2 has to run after Vite's own CSS plugin, which is what applies PostCSS and the
+   * preprocessors and then hands back `export default "<css>"`. Transforming before it would
+   * leave Vite to wrap our JSON as though it were a stylesheet.
+   */
+  const compileStyles = {
+    name: 'hippy:css-compile',
+    enforce: 'post',
+
+    async transform(code, id) {
+      if (!id.includes(INLINE_QUERY)) return null;
+
+      parser ??= await loadStyleParser();
+      const css = unwrapInlineCss(code);
+      const source = options.transformCss ? await options.transformCss(css, id) : css;
+      const ast = compileHippyStyle(source, { ...parser, hash: hippyStyleHash(source) });
+      return { code: `export default ${JSON.stringify(ast)};`, map: null };
+    },
+  };
+
+  return [rewriteImports, compileStyles];
 }
 
 /**
