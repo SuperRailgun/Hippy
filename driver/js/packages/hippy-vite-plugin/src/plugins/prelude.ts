@@ -19,6 +19,7 @@
  */
 
 import MagicString from 'magic-string';
+import type { Plugin } from 'vite';
 
 const VIRTUAL_ID = 'virtual:hippy-prelude';
 const RESOLVED_VIRTUAL_ID = `\0${VIRTUAL_ID}`;
@@ -35,29 +36,31 @@ const RESOLVED_VIRTUAL_ID = `\0${VIRTUAL_ID}`;
  * these are imported from a virtual module at the top of the entry. That keeps them inside the
  * same module graph, so anything a polyfill imports is deduplicated against application code
  * instead of being bundled twice.
- *
- * @param {object} options
- * @param {string[]|Set<string>} options.imports specifiers to import, in order
- * @param {string} options.entry absolute path of the entry module
  */
-export function hippyPrelude({ imports, entry }) {
+export function hippyPrelude({
+  imports,
+  entry,
+}: {
+  imports: Iterable<string>;
+  entry: string;
+}): Plugin {
   const list = [...imports];
 
   return {
     name: 'hippy:prelude',
     enforce: 'pre',
 
-    resolveId(id) {
+    resolveId(id: string) {
       if (id === VIRTUAL_ID) return RESOLVED_VIRTUAL_ID;
       return null;
     },
 
-    load(id) {
+    load(id: string) {
       if (id !== RESOLVED_VIRTUAL_ID) return null;
       return list.map(spec => `import ${JSON.stringify(spec)};`).join('\n');
     },
 
-    transform(code, id) {
+    transform(code: string, id: string) {
       if (!list.length || id.split('?')[0] !== entry) return null;
       const magic = new MagicString(code);
       magic.prepend(`import ${JSON.stringify(VIRTUAL_ID)};\n`);

@@ -20,29 +20,32 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoSpanNodeTransform } from '../src/presets/vue-transforms.js';
+import { autoSpanNodeTransform } from '../src/presets/vue-transforms.ts';
+import type { TemplateNode } from '../src/presets/vue-transforms.ts';
 
 const ELEMENT = 1;
 const TEXT = 2;
 const INTERPOLATION = 5;
 const ATTRIBUTE = 6;
 
-const text = content => ({ type: TEXT, content, loc: {} });
-const interpolation = () => ({ type: INTERPOLATION, loc: {} });
-const classAttr = content => ({ type: ATTRIBUTE, name: 'class', value: { content } });
+const text = (content: string): TemplateNode => ({ type: TEXT, content, props: [], loc: {} });
+const interpolation = (): TemplateNode => ({ type: INTERPOLATION, props: [], loc: {} });
+const classAttr = (content: string) => ({ type: ATTRIBUTE, name: 'class', value: { content } });
 
-const element = (tag, children, props = []) => ({
-  type: ELEMENT, tag, props, children, loc: {},
-});
+const element = (
+  tag: string,
+  children: TemplateNode[],
+  props: { type: number; name?: string; value?: { content: string } }[] = [],
+): TemplateNode => ({ type: ELEMENT, tag, props, children, loc: {} });
 
 test('wraps bare text in a span, since Hippy cannot render a loose text node', () => {
   const node = element('div', [text('hello')]);
 
   autoSpanNodeTransform(node);
 
-  assert.equal(node.children.length, 1);
-  assert.equal(node.children[0].tag, 'span');
-  assert.deepEqual(node.children[0].children.map(c => c.content), ['hello']);
+  assert.equal(node.children!.length, 1);
+  assert.equal(node.children![0]!.tag, 'span');
+  assert.deepEqual(node.children![0]!.children!.map(c => c.content), ['hello']);
 });
 
 test('merges a run of text siblings into one span', () => {
@@ -50,8 +53,8 @@ test('merges a run of text siblings into one span', () => {
 
   autoSpanNodeTransform(node);
 
-  assert.equal(node.children.length, 1);
-  assert.equal(node.children[0].children.length, 3);
+  assert.equal(node.children!.length, 1);
+  assert.equal(node.children![0]!.children!.length, 3);
 });
 
 test('leaves text alone when it is already inside a span', () => {
@@ -59,7 +62,7 @@ test('leaves text alone when it is already inside a span', () => {
 
   autoSpanNodeTransform(node);
 
-  assert.equal(node.children[0].type, TEXT);
+  assert.equal(node.children![0]!.type, TEXT);
 });
 
 test('adds flex-row to a div, because Hippy defaults to column', () => {
@@ -67,7 +70,7 @@ test('adds flex-row to a div, because Hippy defaults to column', () => {
 
   autoSpanNodeTransform(node);
 
-  assert.deepEqual(node.props[0].value.content.split(' ').sort(), ['flex', 'flex-row', 'p-4']);
+  assert.deepEqual(node.props[0]!.value!.content.split(' ').sort(), ['flex', 'flex-row', 'p-4']);
 });
 
 test('respects an explicit direction already on the div', () => {
@@ -76,7 +79,7 @@ test('respects an explicit direction already on the div', () => {
 
     autoSpanNodeTransform(node);
 
-    assert.equal(node.props[0].value.content, declared);
+    assert.equal(node.props[0]!.value!.content, declared);
   }
 });
 
@@ -86,5 +89,5 @@ test('ignores element children', () => {
 
   autoSpanNodeTransform(node);
 
-  assert.equal(node.children[0], child);
+  assert.equal(node.children![0], child);
 });

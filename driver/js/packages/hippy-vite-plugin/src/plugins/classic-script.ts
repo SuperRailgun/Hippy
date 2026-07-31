@@ -18,17 +18,18 @@
  * limitations under the License.
  */
 
+import type { Plugin } from 'vite';
+
 /**
- * Fail the build if ESM syntax or a browser-only global survives into the output.
+ * Fail the build if ESM syntax survives into the output.
  *
- * The engines evaluate bundles as classic scripts and expose neither `window` nor `document`, so
- * either mistake surfaces as a crash on device rather than a build error. Catching it here keeps
- * the failure at build time, where it names the file.
- *
- * @param {object} [options]
- * @param {boolean} [options.checkBrowserGlobals] also reject bare `window`/`document` references
+ * The engines evaluate bundles as classic scripts, so a stray `import`/`export` is a runtime
+ * SyntaxError on device rather than a build error. Catching it here keeps the failure at build
+ * time, where it names the file.
  */
-export function hippyAssertClassicScript({ checkBrowserGlobals = false } = {}) {
+export function hippyAssertClassicScript({
+  checkBrowserGlobals = false,
+}: { checkBrowserGlobals?: boolean } = {}): Plugin {
   const esmSyntax = /^\s*(?:import\s|export\s|export\{|import\{)/m;
   const browserGlobal = /(?<![.\w$])(?:window|document)(?![\w$])/;
 
@@ -41,7 +42,7 @@ export function hippyAssertClassicScript({ checkBrowserGlobals = false } = {}) {
 
         const esm = esmSyntax.exec(chunk.code);
         if (esm) {
-          this.error(`${fileName} still contains ESM syntax (${JSON.stringify(esm[0].trim())}); `
+          this.error(`${fileName} still contains ESM syntax (${JSON.stringify((esm[0] as string).trim())}); `
             + 'Hippy engines can only evaluate classic scripts.');
         }
 

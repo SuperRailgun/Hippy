@@ -19,14 +19,18 @@
  */
 
 import MagicString from 'magic-string';
-import { DEV_CLIENT_GLOBAL, GLOBAL_THIS_EXPR } from '../runtime.js';
+import type { Plugin } from 'vite';
+import { DEV_CLIENT_GLOBAL, GLOBAL_THIS_EXPR } from '../runtime.ts';
+import type { DevClientOptions } from '../types.ts';
 
 /**
  * Client that connects the running app back to the dev server.
  *
  * Speaks the message shape `@hippy/debug-server-next` already uses with webpack-dev-server
  * (`{type, data}` over a WebSocket, with `hash` / `ok` / `errors` / `still-ok`), so an existing
- * debug server, and the device-side expectations built around it, keep working.
+ * debug server, and the device-side expectations built around it, keep working. Two extra message
+ * types carry HMR: `hmr:patch` with the patch source, and `hmr:reload` when a patch cannot be
+ * applied.
  *
  * Reloading is `Hippy.bridge.callNative('DevMenu', 'reload')` -- the same call
  * `webpack-dev-server/client-src/utils/apply-reload.js` makes, and the only reload primitive the
@@ -35,7 +39,7 @@ import { DEV_CLIENT_GLOBAL, GLOBAL_THIS_EXPR } from '../runtime.js';
  * The socket is opened on a delay because `global.WebSocket` is installed by the Hippy core JS,
  * which may still be initialising when the business bundle's top level runs.
  */
-function clientSource({ url, startDelay }) {
+function clientSource({ url, startDelay = 1000, mode = 'live-reload' }: DevClientOptions): string {
   return `(function () {
   var g = ${GLOBAL_THIS_EXPR};
   if (g.${DEV_CLIENT_GLOBAL}) return;
@@ -43,12 +47,24 @@ function clientSource({ url, startDelay }) {
   var currentHash = null;
   var socket = null;
   var retry = 0;
+  var clientId = g.__rolldown_runtime__ && g.__rolldown_runtime__.clientId;
 
   function reload() {
     try {
       g.Hippy.bridge.callNative('DevMenu', 'reload');
     } catch (err) {
       console.error('[hippy-vite] reload failed', err);
+    }
+  }
+
+  function applyPatch(code) {
+    try {
+      // Indirect eval, so the patch runs in global scope where __rolldown_runtime__ lives.
+      (0, eval)(code);
+      console.info('[hippy-vite] patch applied');
+    } catch (err) {
+      console.error('[hippy-vite] patch failed, falling back to reload', err);
+      reload();
     }
   }
 
@@ -71,10 +87,17 @@ function clientSource({ url, startDelay }) {
         console.info('[hippy-vite] update available, reloading');
         reload();
         break;
+      case 'hmr:patch':
+        applyPatch(message.data);
+        break;
+      case 'hmr:reload':
+        console.info('[hippy-vite] full reload required' + (message.data ? ': ' + message.data : ''));
+        reload();
+        break;
       case 'still-ok':
         break;
       case 'errors':
-        console.error('[hippy-vite] build failed, reload skipped\\n' + (message.data || []).join('\\n'));
+        console.error('[hippy-vite] build failed, update skipped\\n' + (message.data || []).join('\\n'));
         break;
       case 'warnings':
         console.warn('[hippy-vite] ' + (message.data || []).join('\\n'));
@@ -89,15 +112,17 @@ function clientSource({ url, startDelay }) {
       setTimeout(connect, 1000);
       return;
     }
+    // The server keys its per-client module bookkeeping on this id, so it travels in the URL.
+    var target = ${JSON.stringify(url)} + (clientId ? '?clientId=' + clientId : '');
     try {
-      socket = new g.WebSocket(${JSON.stringify(url)});
+      socket = new g.WebSocket(target);
     } catch (err) {
       console.error('[hippy-vite] cannot open dev socket', err);
       return;
     }
     socket.onopen = function () {
       retry = 0;
-      console.info('[hippy-vite] dev server connected');
+      console.info('[hippy-vite] dev server connected (${mode})');
     };
     socket.onmessage = function (event) {
       onMessage(event.data);
@@ -109,29 +134,25 @@ function clientSource({ url, startDelay }) {
     };
   }
 
-  g.${DEV_CLIENT_GLOBAL} = { connect: connect, reload: reload };
+  g.${DEV_CLIENT_GLOBAL} = { connect: connect, reload: reload, applyPatch: applyPatch, mode: ${JSON.stringify(mode)} };
   setTimeout(connect, ${startDelay});
 })();
 `;
 }
 
-/**
- * Inject the dev client at the top of the business bundle's entry module.
- *
- * @param {object} options
- * @param {string} options.url WebSocket URL the client dials
- * @param {string} options.entry absolute path of the entry module
- * @param {number} [options.startDelay] ms to wait before the first connection attempt
- */
-export function hippyDevClient({ url, entry, startDelay = 1000 }) {
+/** Inject the dev client at the top of the business bundle's entry module. */
+export function hippyDevClient(options: DevClientOptions & { entry: string }): Plugin {
+  const { entry, ...clientOptions } = options;
   return {
     name: 'hippy:dev-client',
     enforce: 'pre',
-    transform(code, id) {
+    transform(code: string, id: string) {
       if (id.split('?')[0] !== entry) return null;
       const magic = new MagicString(code);
-      magic.prepend(clientSource({ url, startDelay }));
+      magic.prepend(clientSource(clientOptions));
       return { code: magic.toString(), map: magic.generateMap({ hires: true, source: id }) };
     },
   };
 }
+
+export { clientSource as devClientSource };

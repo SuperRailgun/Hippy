@@ -21,11 +21,15 @@
 import { createHippyDevServer } from '@hippy/vite-plugin/dev';
 import hippyConfig from './hippy.config.mjs';
 
-const platform = process.argv[2] ?? 'android';
+const args = process.argv.slice(2);
+const platform = args.find(a => !a.startsWith('--')) ?? 'android';
+// Module-level HMR keeps component state across an edit; live reload restarts the app.
+const strategy = args.includes('--hmr') ? 'rolldown-hmr' : 'live-reload';
 
 const server = await createHippyDevServer({
   ...hippyConfig,
   platform,
+  strategy,
   host: process.env.DEV_HOST ?? '127.0.0.1',
   port: Number(process.env.DEV_PORT ?? 38989),
 });

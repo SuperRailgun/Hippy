@@ -26,9 +26,34 @@
  * every render.
  */
 
+/**
+ * The subset of `@vue/compiler-core`'s AST these transforms touch.
+ *
+ * Typed structurally rather than imported, so the package does not depend on the Vue compiler just
+ * to name a few node fields.
+ */
+export interface TemplateNode {
+  type: number;
+  tag?: string;
+  props: TemplateProp[];
+  children?: TemplateNode[];
+  loc?: unknown;
+  ns?: number;
+  tagType?: number;
+  isSelfClosing?: boolean;
+  codegenNode?: unknown;
+  content?: string;
+}
+
+interface TemplateProp {
+  type: number;
+  name?: string;
+  value?: { content: string };
+}
+
 // Node type constants from `@vue/compiler-core`, inlined so this module does not have to import
 // the compiler just to name them.
-const NODE_TYPES = {
+const NODE_TYPES: Record<string, number> = {
   ROOT: 0,
   ELEMENT: 1,
   TEXT: 2,
@@ -46,7 +71,7 @@ const CONTAINER_TYPES = new Set([
   NODE_TYPES.IF_BRANCH,
 ]);
 
-const isTextLike = node => TEXT_LIKE.has(node?.type);
+const isTextLike = (node: TemplateNode | undefined): boolean => TEXT_LIKE.has(node?.type as number);
 
 /**
  * Wrap bare text children in `<span>`, and make `<div>` lay out horizontally.
@@ -58,13 +83,13 @@ const isTextLike = node => TEXT_LIKE.has(node?.type);
  *
  * Adding any of `flex`, `flex-row` or `flex-col` to a `<div>` opts out of the direction fix.
  */
-export function autoSpanNodeTransform(node) {
+export function autoSpanNodeTransform(node: TemplateNode): void {
   if (!CONTAINER_TYPES.has(node?.type)) return;
 
   const { children } = node;
   if (!Array.isArray(children)) return;
 
-  let container;
+  let container: TemplateNode | undefined;
 
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
@@ -81,14 +106,14 @@ export function autoSpanNodeTransform(node) {
 
     if (!container) {
       container = {
-        type: NODE_TYPES.ELEMENT,
+        type: NODE_TYPES.ELEMENT as number,
         ns: 0,
         tag: 'span',
         tagType: 0,
         isSelfClosing: false,
-        loc: child.loc,
+        loc: child!.loc,
         props: [],
-        children: [child],
+        children: [child!],
         codegenNode: undefined,
       };
       children[i] = container;
@@ -102,14 +127,14 @@ export function autoSpanNodeTransform(node) {
         container = undefined;
         break;
       }
-      container.children.push(next);
+      container.children!.push(next!);
       children.splice(j, 1);
       j -= 1;
     }
   }
 }
 
-function applyRowDirection(node) {
+function applyRowDirection(node: TemplateNode): void {
   const classNode = node.props.find(p => p.type === 6 && p.name === 'class');
   const classList = classNode?.value?.content?.split(' ').filter(Boolean);
   if (!classNode?.value || !classList?.length) return;

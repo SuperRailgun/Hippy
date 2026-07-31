@@ -29,30 +29,40 @@
  * config than go through `buildHippy`.
  */
 
-export { buildHippy, buildPlatform } from './build.js';
-export { createHippyViteConfig, resolveHippyOptions } from './config.js';
+export { buildHippy, buildPlatform } from './build.ts';
+export type { BuildResult } from './build.ts';
+export { createHippyViteConfig, resolveHippyOptions } from './config.ts';
+export type { ArtifactRequest } from './config.ts';
 
-export { hippyAssets } from './plugins/assets.js';
-export { hippyAssertClassicScript } from './plugins/classic-script.js';
+export { hippyAssets } from './plugins/assets.ts';
+export { hippyAssertClassicScript } from './plugins/classic-script.ts';
 export {
   compileHippyStyle,
   hippyCss,
   hippyStyleHash,
   HIPPY_GLOBAL_DISPOSE_STYLE_NAME,
   HIPPY_GLOBAL_STYLE_NAME,
-} from './plugins/css.js';
-export { hippyDevClient } from './plugins/dev-client.js';
-export { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.js';
-export { hippyPrelude } from './plugins/prelude.js';
-export { hippyUnicodeEscape } from './plugins/unicode-escape.js';
-export { hippyVendorReference, writeVendorEntry } from './plugins/vendor.js';
+} from './plugins/css.ts';
+export { hippyDevClient, devClientSource } from './plugins/dev-client.ts';
+export { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.ts';
+export { hippyPrelude } from './plugins/prelude.ts';
+export { hippyUnicodeEscape } from './plugins/unicode-escape.ts';
+export {
+  hippyVendorReference,
+  registryReference,
+  writeRegistryEntry,
+  writeVendorEntry,
+} from './plugins/vendor.ts';
+export type { RegistryReference } from './plugins/vendor.ts';
+
+export { collectRegistryReferences, resolveSharedModules, writeSharedEntry } from './split.ts';
 
 export {
   autoSpanNodeTransform,
   HIPPY_VUE_COMPILER_OPTIONS,
   PRESETS,
   resolvePreset,
-} from './presets/index.js';
+} from './presets/index.ts';
 export {
   KNOWN_PLATFORMS,
   PLATFORM_ASSET_INLINE_LIMIT,
@@ -60,11 +70,28 @@ export {
   platformSuffix,
   resolveAssetInlineLimit,
   resolveTarget,
-} from './targets.js';
+} from './targets.ts';
 export {
   CHUNK_PENDING,
   CHUNK_REGISTRY,
+  DEFAULT_SHARED_GLOBAL,
   DEFAULT_VENDOR_GLOBAL,
   DEV_CLIENT_GLOBAL,
   GLOBAL_THIS_EXPR,
-} from './runtime.js';
+  ROLLDOWN_RUNTIME_GLOBAL,
+} from './runtime.ts';
+
+export type {
+  ArtifactContext,
+  ArtifactKind,
+  ChildBundle,
+  DevClientOptions,
+  HippyCssOptions,
+  HippyFramework,
+  HippyOptions,
+  HippyPlatform,
+  HippyPreset,
+  HippySplitOptions,
+  PlatformBuildResult,
+  ResolvedHippyOptions,
+} from './types.ts';

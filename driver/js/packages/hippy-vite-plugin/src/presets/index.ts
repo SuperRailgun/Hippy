@@ -18,26 +18,17 @@
  * limitations under the License.
  */
 
-import { HIPPY_VUE_COMPILER_OPTIONS } from './vue-transforms.js';
+import type { PluginOption } from 'vite';
+import type { HippyFramework, HippyPreset } from '../types.ts';
+import { HIPPY_VUE_COMPILER_OPTIONS } from './vue-transforms.ts';
 
 /**
  * Per-framework defaults.
  *
  * A preset only supplies defaults; every field can be overridden by the user config. Adding
  * another framework means adding an entry here plus whatever Vite plugins it needs.
- *
- * @typedef {object} HippyPreset
- * @property {string[]} vendor bare specifiers that belong in the shared vendor bundle
- * @property {string} vendorGlobal registry name, kept aligned with the webpack DLL library names
- * @property {string[]} extensions resolver extensions
- * @property {object} [oxc] oxc transform options (JSX runtime, etc.)
- * @property {boolean|object} [css] enable the CSS-to-Hippy-style pipeline
- * @property {string[]} [prelude] polyfills imported before the entry
- * @property {(resolved: object) => Promise<import('vite').PluginOption[]>} [plugins]
  */
-
-/** @type {Record<string, HippyPreset>} */
-export const PRESETS = {
+export const PRESETS: Record<string, HippyPreset> = {
   react: {
     // hippy-react projects import React explicitly in every JSX file, so the classic runtime is
     // what the sources expect. Styles are plain objects, so there is no CSS pipeline.
@@ -65,14 +56,14 @@ export const PRESETS = {
     css: true,
     async plugins() {
       // Optional: only pulled in when the project actually depends on it.
-      const vue = await optionalImport('@vitejs/plugin-vue');
+      const vue = await optionalImport<(options: unknown) => PluginOption>('@vitejs/plugin-vue');
       if (!vue) return [];
       return [vue({ template: { compilerOptions: HIPPY_VUE_COMPILER_OPTIONS } })];
     },
   },
 };
 
-export function resolvePreset(name) {
+export function resolvePreset(name: HippyFramework | undefined): HippyPreset {
   if (!name) return {};
   const preset = PRESETS[name];
   if (!preset) {
@@ -82,13 +73,14 @@ export function resolvePreset(name) {
   return preset;
 }
 
-async function optionalImport(specifier) {
+async function optionalImport<T>(specifier: string): Promise<T | null> {
   try {
     const mod = await import(specifier);
-    return mod.default ?? mod;
+    return ((mod as { default?: unknown }).default ?? mod) as T;
   } catch {
     return null;
   }
 }
 
-export { autoSpanNodeTransform, HIPPY_VUE_COMPILER_OPTIONS } from './vue-transforms.js';
+export { autoSpanNodeTransform, HIPPY_VUE_COMPILER_OPTIONS } from './vue-transforms.ts';
+export type { TemplateNode } from './vue-transforms.ts';

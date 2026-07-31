@@ -29,7 +29,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import { createHippyDevServer } from '../src/dev/index.js';
+import { createHippyDevServer } from '../src/dev/index.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, 'fixtures/vue-css');
@@ -37,10 +37,14 @@ const entryFile = path.join(fixture, 'src/main.js');
 const outDir = path.join(fixture, 'dist-dev-test');
 const PORT = 39871;
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Collect socket messages until `predicate` is satisfied or the deadline passes. */
-async function collectUntil(messages, predicate, timeout = 20000) {
+async function collectUntil(
+  messages: { type: string }[],
+  predicate: (messages: { type: string }[]) => boolean,
+  timeout = 20000,
+): Promise<boolean> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (predicate(messages)) return true;
@@ -83,7 +87,7 @@ test('dev server serves the bundle and drives updates over the socket', async (t
   const escaped = await fetch(`${server.url}/../../package.json`);
   assert.equal(escaped.status, 404);
 
-  const messages = [];
+  const messages: { type: string }[] = [];
   const socket = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   await new Promise((resolve, reject) => {
     socket.on('open', resolve);

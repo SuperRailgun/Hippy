@@ -20,8 +20,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Plugin } from 'vite';
 
-const MIME_TYPES = {
+const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -30,30 +31,34 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
 };
 
+export interface HippyAssetsOptions {
+  /** Bytes below which an asset is inlined as a data URL. */
+  inlineLimit?: number;
+  /** Output directory, relative to the bundle. */
+  assetsDir?: string;
+  /** Which files to treat as assets. */
+  include?: RegExp;
+}
+
 /**
  * Reproduce `url-loader`'s behaviour: inline small images as data URLs, emit larger ones next to
  * the bundle and reference them by relative path.
  *
  * Vite's library mode inlines every asset unconditionally, because a library has no reliable
- * public path. Hippy does have one -- native sets `__HIPPYCURDIR__` to the directory of the
- * bundle it is about to run, and resolves relative asset paths against it -- so assets are
- * intercepted before Vite's own handling.
- *
- * @param {object} [options]
- * @param {number} [options.inlineLimit] bytes below which an asset is inlined as a data URL
- * @param {string} [options.assetsDir] output directory, relative to the bundle
- * @param {RegExp} [options.include] which files to treat as assets
+ * public path. Hippy does have one -- native sets `__HIPPYCURDIR__` to the directory of the bundle
+ * it is about to run, and resolves relative asset paths against it -- so assets are intercepted
+ * before Vite's own handling.
  */
 export function hippyAssets({
   inlineLimit = 8192,
   assetsDir = 'assets',
   include = /\.(png|jpe?g|gif|webp|svg)$/i,
-} = {}) {
+}: HippyAssetsOptions = {}): Plugin {
   return {
     name: 'hippy:assets',
     enforce: 'pre',
-    async load(id) {
-      const [filePath] = id.split('?');
+    async load(id: string) {
+      const filePath = id.split('?')[0] as string;
       if (!include.test(filePath)) return null;
 
       const source = await fs.promises.readFile(filePath);

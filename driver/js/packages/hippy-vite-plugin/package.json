@@ -6,14 +6,25 @@
   "author": "OpenHippy Team",
   "license": "Apache-2.0",
   "type": "module",
-  "main": "./src/index.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.js",
-    "./dev": "./src/dev/index.js",
-    "./presets": "./src/presets/index.js",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./dev": {
+      "types": "./dist/dev/index.d.ts",
+      "default": "./dist/dev/index.js"
+    },
+    "./presets": {
+      "types": "./dist/presets/index.d.ts",
+      "default": "./dist/presets/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
+    "dist",
     "src",
     "README.md"
   ],
@@ -23,6 +34,11 @@
     "rolldown",
     "bundler"
   ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test \"test/**/*.test.ts\""
+  },
   "peerDependencies": {
     "vite": "^8.0.0"
   },
@@ -32,10 +48,10 @@
   },
   "devDependencies": {
     "@hippy/vue-next-style-parser": "file:../hippy-vue-next-style-parser",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.2",
     "vite": "^8.2.0",
-    "ws": "^8.21.1"
-  },
-  "scripts": {
-    "test": "node --test \"test/**/*.test.js\""
+    "ws": "^8.18.0"
   }
 }

@@ -20,14 +20,22 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseCSS, translateColor } from '@hippy/vue-next-style-parser';
-import { compileHippyStyle, hippyStyleHash } from '../src/plugins/css.js';
+import styleParser from '@hippy/vue-next-style-parser';
 
-const compile = css => JSON.parse(compileHippyStyle(css, {
+const { parseCSS, translateColor } = styleParser as unknown as {
+  parseCSS: (css: string, options: { source: string }) => never;
+  translateColor: (value: string) => number | string;
+};
+import { compileHippyStyle, hippyStyleHash } from '../src/plugins/css.ts';
+
+interface CompiledDeclaration { type: string; property: string; value: unknown }
+interface CompiledRule { hash: string; selectors: string[]; declarations: CompiledDeclaration[] }
+
+const compile = (css: string): CompiledRule[] => JSON.parse(compileHippyStyle(css, {
   parseCSS,
   translateColor,
   hash: hippyStyleHash(css),
-}));
+})) as CompiledRule[];
 
 test('compiles selectors and declarations into the runtime rule shape', () => {
   const [rule] = compile('.box { width: 100px; flex-direction: row; }');
@@ -53,7 +61,7 @@ test('translates colours to the integer form native expects', () => {
 
 test('unwraps url() in background images so native gets a bare path', () => {
   const [rule] = compile('.a { background-image: url("https://example.com/a.png"); }');
-  const value = rule.declarations.find(d => d.property === 'backgroundImage').value;
+  const value = rule.declarations.find(d => d.property === 'backgroundImage')!.value;
 
   assert.equal(value, 'https://example.com/a.png');
 });

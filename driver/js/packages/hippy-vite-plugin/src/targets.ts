@@ -18,6 +18,8 @@
  * limitations under the License.
  */
 
+import type { HippyPlatform } from './types.ts';
+
 /**
  * Build targets per platform, matching the `@babel/preset-env` targets of the webpack configs.
  *
@@ -25,7 +27,7 @@
  * the file-name suffix native expects, so `index.android.js` stays `index.android.js` whichever
  * engine it was built for.
  */
-export const PLATFORM_TARGETS = {
+export const PLATFORM_TARGETS: Record<string, string> = {
   // V8 on Android and the ArkTS engine on OpenHarmony both accept ES2017-era output.
   android: 'chrome57',
   ohos: 'chrome57',
@@ -45,26 +47,34 @@ export const KNOWN_PLATFORMS = Object.keys(PLATFORM_TARGETS);
  * `HippyImageAdapter`, which fails with `ENAMETOOLONG` and takes the app down. Inlining is
  * therefore off there, and every asset is emitted as a file regardless of size.
  */
-export const PLATFORM_ASSET_INLINE_LIMIT = {
+export const PLATFORM_ASSET_INLINE_LIMIT: Record<string, number> = {
   ohos: 0,
 };
 
-export function resolveAssetInlineLimit(platform, configured, overrides = {}) {
-  const platformLimit = overrides[platform] ?? PLATFORM_ASSET_INLINE_LIMIT[platform];
-  if (platformLimit === undefined) return configured;
-  return Math.min(configured, platformLimit);
-}
-
 /** The suffix native expects in the bundle file name, e.g. `android_hermes` -> `android`. */
-export function platformSuffix(platform) {
-  return platform.split('_')[0];
+export function platformSuffix(platform: HippyPlatform): string {
+  return platform.split('_')[0] as string;
 }
 
-export function resolveTarget(platform, overrides = {}) {
+export function resolveTarget(
+  platform: HippyPlatform,
+  overrides: Record<string, string> = {},
+): string {
   const target = overrides[platform] ?? PLATFORM_TARGETS[platform];
   if (!target) {
     throw new Error(`unknown Hippy platform ${JSON.stringify(platform)}; `
       + `known platforms are ${KNOWN_PLATFORMS.join(', ')}, or pass \`targets\` to override`);
   }
   return target;
+}
+
+/** A platform cap is a ceiling on the configured limit, never a replacement for it. */
+export function resolveAssetInlineLimit(
+  platform: HippyPlatform,
+  configured: number,
+  overrides: Record<string, number> = {},
+): number {
+  const platformLimit = overrides[platform] ?? PLATFORM_ASSET_INLINE_LIMIT[platform];
+  if (platformLimit === undefined) return configured;
+  return Math.min(configured, platformLimit);
 }

@@ -20,7 +20,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { platformSuffix, resolveAssetInlineLimit, resolveTarget } from '../src/targets.js';
+import { platformSuffix, resolveAssetInlineLimit, resolveTarget } from '../src/targets.ts';
 
 test('an engine suffix does not change the bundle file name', () => {
   assert.equal(platformSuffix('android_hermes'), 'android');

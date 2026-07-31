@@ -22,7 +22,8 @@
     "ohos:build": "node ./scripts/env-polyfill.js webpack --config ./scripts/hippy-webpack.ohos.js",
     "vite:build": "node ./scripts/vite/build.mjs",
     "vite:dev": "node ./scripts/vite/dev.mjs android",
-    "vite:verify": "node ./scripts/vite/verify-all.mjs android ios ohos"
+    "vite:verify": "node ./scripts/vite/verify-all.mjs android ios ohos",
+    "vite:dev:hmr": "node ./scripts/vite/dev.mjs android --hmr"
   },
   "keywords": [
     "Hippy",

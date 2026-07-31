@@ -18,14 +18,27 @@
  * limitations under the License.
  */
 
-import remapping from '@ampproject/remapping';
+import * as remappingModule from '@ampproject/remapping';
 import MagicString from 'magic-string';
+import type { Plugin } from 'vite';
+
+type SourceMapLike = { version: number; sources: (string | null)[]; mappings: string };
+type Remapping = (
+  map: SourceMapLike,
+  loader: (file: string) => SourceMapLike | null,
+  excludeContent?: boolean,
+) => SourceMapLike;
+
+// Published as CommonJS, so the callable lives on `default` under one resolution mode and on the
+// namespace itself under the other.
+const remapping = ((remappingModule as { default?: unknown }).default
+  ?? remappingModule) as unknown as Remapping;
 
 /**
  * Escape every non-ASCII code unit in the output as `\uXXXX`.
  *
- * Mirrors `unicode-loader` in the webpack setup: a bundle reaches the device over channels that
- * do not reliably preserve its charset, so anything outside ASCII is escaped at the source level
+ * Mirrors `unicode-loader` in the webpack setup: a bundle reaches the device over channels that do
+ * not reliably preserve its charset, so anything outside ASCII is escaped at the source level
  * rather than trusted to survive transport.
  *
  * This has to run in `generateBundle` rather than `renderChunk`, for two independent reasons:
@@ -40,7 +53,7 @@ import MagicString from 'magic-string';
  * has to be composed by hand: each escape widens a line by five columns, and without this every
  * mapping after it on that line would point five columns short.
  */
-export function hippyUnicodeEscape() {
+export function hippyUnicodeEscape(): Plugin {
   const nonAscii = /[\u0080-\uffff]/g;
 
   return {
@@ -57,7 +70,7 @@ export function hippyUnicodeEscape() {
         nonAscii.lastIndex = 0;
         let match = nonAscii.exec(chunk.code);
         while (match) {
-          const escaped = `\\u${match[0].charCodeAt(0).toString(16).padStart(4, '0')}`;
+          const escaped = `\\u${(match[0] as string).charCodeAt(0).toString(16).padStart(4, '0')}`;
           magic.overwrite(match.index, match.index + 1, escaped);
           match = nonAscii.exec(chunk.code);
         }
@@ -70,8 +83,12 @@ export function hippyUnicodeEscape() {
         const escapeMap = magic.generateMap({ source: fileName, hires: true, includeContent: false });
         // `excludeContent: false` keeps the `sourcesContent` the original map carried, so a
         // debugger can still show sources it cannot fetch from disk.
-        const composed = remapping(escapeMap, file => (file === fileName ? original : null), false);
-        chunk.map = composed;
+        const composed = remapping(
+          escapeMap as unknown as SourceMapLike,
+          (file: string) => (file === fileName ? (original as SourceMapLike) : null),
+          false,
+        );
+        chunk.map = composed as never;
 
         // The `.map` file has already been emitted as its own asset, so update it too.
         const mapAsset = bundle[`${fileName}.map`];
@@ -83,11 +100,11 @@ export function hippyUnicodeEscape() {
   };
 }
 
-function readMapAsset(bundle, fileName) {
-  const asset = bundle[`${fileName}.map`];
+function readMapAsset(bundle: Record<string, unknown>, fileName: string): unknown {
+  const asset = bundle[`${fileName}.map`] as { type?: string; source?: unknown } | undefined;
   if (!asset || asset.type !== 'asset') return null;
   try {
-    return JSON.parse(asset.source.toString());
+    return JSON.parse(String(asset.source));
   } catch {
     return null;
   }

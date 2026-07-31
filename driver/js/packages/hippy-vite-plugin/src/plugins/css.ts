@@ -20,11 +20,13 @@
 
 import crypto from 'node:crypto';
 import MagicString from 'magic-string';
+import type { Plugin } from 'vite';
+import type { HippyCssOptions } from '../types.ts';
 
 /**
  * There is no stylesheet on the native side. `@hippy/vue` and `@hippy/vue-next` read a parsed
- * style AST from this global at startup and match it against the node tree themselves, so the
- * job of the bundler is to turn every stylesheet into that AST and push it here.
+ * style AST from this global at startup and match it against the node tree themselves, so the job
+ * of the bundler is to turn every stylesheet into that AST and push it here.
  */
 export const HIPPY_GLOBAL_STYLE_NAME = '__HIPPY_VUE_STYLES__';
 
@@ -40,6 +42,19 @@ const INLINE_QUERY = 'inline&hippy';
 const STYLE_IMPORT_RE = /import\s+["'](.*\.(?:css|less|scss|sass|styl|stylus))["']/gm;
 const STYLE_FILE_RE = /\.(css|less|scss|sass|styl|stylus)(\?|$)/;
 
+interface StyleParser {
+  parseCSS: (css: string, options: { source: string }) => {
+    stylesheet: { rules: StyleRule[] };
+  };
+  translateColor: (value: string) => number | string;
+}
+
+interface StyleRule {
+  type: string;
+  selectors: string[];
+  declarations: { type: string; property?: string; value?: unknown }[];
+}
+
 /**
  * Identify a style chunk so the runtime can dispose exactly the rules that came from it.
  *
@@ -47,20 +62,18 @@ const STYLE_FILE_RE = /\.(css|less|scss|sass|styl|stylus)(\?|$)/;
  * this value in `__HIPPY_VUE_DISPOSE_STYLES__`, so anything derived from a build-time counter
  * would not survive a rebuild.
  */
-export function hippyStyleHash(source) {
+export function hippyStyleHash(source: string): string {
   return crypto.createHash('md5').update(source).digest('hex');
 }
 
-/**
- * Strip the `export default` wrapper Vite's `?inline` transform adds, recovering the raw CSS.
- */
-function unwrapInlineCss(code) {
+/** Strip the `export default` wrapper Vite's `?inline` transform adds, recovering the raw CSS. */
+function unwrapInlineCss(code: string): string {
   const prefix = 'export default ';
   const trimmed = code.trim();
   if (!trimmed.startsWith(prefix)) return code;
   const literal = trimmed.slice(prefix.length).replace(/;\s*$/, '');
   try {
-    return JSON.parse(literal);
+    return JSON.parse(literal) as string;
   } catch {
     return code;
   }
@@ -72,7 +85,10 @@ function unwrapInlineCss(code) {
  * The parser is `@hippy/vue-next-style-parser`, the same one the runtime uses, so selector and
  * declaration handling cannot drift between build and runtime.
  */
-export function compileHippyStyle(css, { parseCSS, translateColor, hash }) {
+export function compileHippyStyle(
+  css: string,
+  { parseCSS, translateColor, hash }: StyleParser & { hash: string },
+): string {
   const parsed = parseCSS(css, { source: hash });
 
   const rules = parsed.stylesheet.rules
@@ -84,7 +100,7 @@ export function compileHippyStyle(css, { parseCSS, translateColor, hash }) {
         // Comments and at-rules carry nothing the matcher can use.
         .filter(declaration => declaration.type === 'declaration')
         .map((declaration) => {
-          let { value } = declaration;
+          let value = declaration.value;
           const property = declaration.property?.toLowerCase() ?? '';
 
           if (property.includes('color') && typeof value === 'string') {
@@ -110,26 +126,22 @@ export function compileHippyStyle(css, { parseCSS, translateColor, hash }) {
  *  1. In a JS module, rewrite `import "./a.css"` into `import __style_0 from "./a.css?inline&hippy"`
  *     and append a call that hands the compiled AST to the runtime. Vue SFC style blocks are
  *     rewritten in place by adding the marker to their existing query.
- *  2. When the marked stylesheet itself is transformed, replace its contents with the compiled
- *     AST. By then Vite has already run PostCSS and the preprocessors, so the input is plain CSS.
- *
- * @param {object} [options]
- * @param {(id: string) => boolean} [options.filter] which modules to scan in pass 1
- * @param {(css: string, id: string) => string | Promise<string>} [options.transformCss]
- *   hook applied to the CSS before it is parsed, for things like a Tailwind class rewriter
+ *  2. When the marked stylesheet itself is transformed, replace its contents with the compiled AST.
+ *     By then Vite has already run PostCSS and the preprocessors, so the input is plain CSS.
  */
-export function hippyCss(options = {}) {
+export function hippyCss(options: HippyCssOptions = {}): Plugin[] {
   const filter = options.filter
-    ?? (id => !id.includes('/node_modules/') && /\.(vue|jsx?|tsx?|css|less|scss|sass|styl|stylus)/.test(id));
+    ?? ((id: string) => !id.includes('/node_modules/')
+      && /\.(vue|jsx?|tsx?|css|less|scss|sass|styl|stylus)/.test(id));
 
-  let parser = null;
+  let parser: StyleParser | null = null;
   let sourcemap = false;
 
   /**
    * Pass 1 runs before Vite resolves imports, so the marker is on the specifier by the time the
    * stylesheet is loaded.
    */
-  const rewriteImports = {
+  const rewriteImports: Plugin = {
     name: 'hippy:css-imports',
     enforce: 'pre',
 
@@ -137,12 +149,12 @@ export function hippyCss(options = {}) {
       sourcemap = Boolean(config.build?.sourcemap);
     },
 
-    resolveId(id) {
+    resolveId(id: string) {
       if (id === VIRTUAL_ID) return RESOLVED_VIRTUAL_ID;
       return null;
     },
 
-    load(id) {
+    load(id: string) {
       if (id !== RESOLVED_VIRTUAL_ID) return null;
       return `export default function __insertHippyStyle(css) {
   if (!global['${HIPPY_GLOBAL_STYLE_NAME}']) global['${HIPPY_GLOBAL_STYLE_NAME}'] = [];
@@ -151,11 +163,11 @@ export function hippyCss(options = {}) {
 `;
     },
 
-    transform(code, id) {
+    transform(code: string, id: string) {
       if (id.includes(INLINE_QUERY) || !filter(id)) return null;
 
-      // A stylesheet that reached us without the marker would be handed to the engine as CSS
-      // text, which it has no way to apply. Fail loudly instead.
+      // A stylesheet that reached us without the marker would be handed to the engine as CSS text,
+      // which it has no way to apply. Fail loudly instead.
       if (STYLE_FILE_RE.test(id) && !id.includes('?')) {
         this.error(`${id} was not routed through the Hippy style pipeline; `
           + 'it would be emitted as CSS text, which the native side cannot use.');
@@ -167,7 +179,7 @@ export function hippyCss(options = {}) {
       let count = 0;
       let injected = '';
 
-      magic.replace(STYLE_IMPORT_RE, (match, specifier) => {
+      magic.replace(STYLE_IMPORT_RE, (_match: string, specifier: string) => {
         const local = `__hippy_style_${count}_`;
         count += 1;
         injected += `__insertHippyStyle(${local});\n`;
@@ -196,14 +208,14 @@ export function hippyCss(options = {}) {
 
   /**
    * Pass 2 has to run after Vite's own CSS plugin, which is what applies PostCSS and the
-   * preprocessors and then hands back `export default "<css>"`. Transforming before it would
-   * leave Vite to wrap our JSON as though it were a stylesheet.
+   * preprocessors and then hands back `export default "<css>"`. Transforming before it would leave
+   * Vite to wrap our JSON as though it were a stylesheet.
    */
-  const compileStyles = {
+  const compileStyles: Plugin = {
     name: 'hippy:css-compile',
     enforce: 'post',
 
-    async transform(code, id) {
+    async transform(code: string, id: string) {
       if (!id.includes(INLINE_QUERY)) return null;
 
       parser ??= await loadStyleParser();
@@ -217,17 +229,15 @@ export function hippyCss(options = {}) {
   return [rewriteImports, compileStyles];
 }
 
-/**
- * Load the runtime's own parser, so build-time and runtime agree on how CSS is interpreted.
- */
-async function loadStyleParser() {
+/** Load the runtime's own parser, so build-time and runtime agree on how CSS is interpreted. */
+async function loadStyleParser(): Promise<StyleParser> {
   try {
     const mod = await import('@hippy/vue-next-style-parser');
-    const { parseCSS, translateColor } = mod.default ?? mod;
-    if (typeof parseCSS !== 'function') throw new Error('parseCSS missing');
-    return { parseCSS, translateColor };
+    const resolved = ((mod as { default?: unknown }).default ?? mod) as StyleParser;
+    if (typeof resolved.parseCSS !== 'function') throw new Error('parseCSS missing');
+    return resolved;
   } catch (err) {
     throw new Error('@hippy/vite-plugin: the CSS pipeline needs `@hippy/vue-next-style-parser`; '
-      + `install it with \`npm i @hippy/vue-next-style-parser\` (${err.message})`);
+      + `install it with \`npm i @hippy/vue-next-style-parser\` (${(err as Error).message})`);
   }
 }
