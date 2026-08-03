@@ -127,10 +127,33 @@ with no DOM.
 
 ### Tailwind
 
-Two things stand between Tailwind and a device, and `tailwind: true` handles both:
+Three things stand between Tailwind and a device. `hippy-vue-next-demo` wires up all of them, and
+is the place to look for a working configuration.
 
 ```ts
 hippy({ framework: 'vue-next', entry: 'src/main-native.ts', tailwind: true })
+```
+
+**Tailwind 3 only.** Version 4 builds its output out of `@layer`, `@property` and `@theme`, none of
+which the runtime's style parser reads.
+
+**Which utilities exist.** Most of Tailwind describes a document: floats, grid, cursors, filters,
+scroll behaviour. A utility for something the engine cannot do is not merely inert — it is a rule
+the runtime's selector matcher walks on every node for nothing. `hippyTailwindPreset()` turns off
+every core plugin with no native equivalent, and `hippyTailwindUtilities` adds back the three
+display/position utilities native does accept plus `line-clamp`, which native spells
+`numberOfLines`:
+
+```js
+// tailwind.config.cjs
+const plugin = require('tailwindcss/plugin');
+const { hippyTailwindPreset, hippyTailwindUtilities } = require('@hippy/vite-plugin');
+
+module.exports = {
+  presets: [hippyTailwindPreset()],
+  plugins: [plugin(hippyTailwindUtilities)],
+  content: ['./src/**/*.{vue,js,ts,jsx,tsx}'],
+};
 ```
 
 **Class names.** Tailwind spells its utilities with characters no engine outside a browser accepts
@@ -173,6 +196,11 @@ The two middle steps are ordinary npm packages and are loaded only when the chai
 (`npm i -D postcss-css-variables postcss-color-rgb`); pass `{ cssVariables: false }` or
 `{ colorRgb: false }` to leave either out. `tailwindcss` itself stays with the app, since it needs
 the app's own config and the import differs between major versions.
+
+Both verifiers check that every bare class selector in the compiled rules appears as a class in the
+emitted code. The rename runs over the stylesheet and over the finished chunk separately, so the
+failure worth catching is one side being renamed and the other not: the runtime would then match
+nothing and every node would render unstyled, without an error.
 
 Parsing uses `@hippy/vue-next-style-parser` — the same parser the runtime uses — so build and
 runtime cannot disagree about a selector or a colour. Note that this parser resolves `px` at build
@@ -300,6 +328,7 @@ wired on neither path yet.
 | `base` | `''` | URL prefix for hosted child bundles |
 | `prelude` | from preset | polyfills imported before the entry |
 | `css` | from preset | `true`, `false`, or `{ filter, transformCss }` |
+| `tailwind` | `false` | `true`, or `{ context, jsAstTool }`; see above |
 | `postcss` | — | passed through to Vite |
 | `plugins` | `[]` | extra Vite plugins |
 | `split` | — | `{ modules, globalName? }`; extract modules shared with child bundles |
@@ -344,6 +373,8 @@ module, carrying the new code, and shaped as a classic script).
 
 ## Not covered
 
+- The web target. `hippy()` builds and serves native bundles only; `@hippy/web-renderer` output is
+  still produced by the webpack configs next to each demo, and nothing here reads them.
 - React Fast Refresh on the HMR path; see above.
 - `.vue` single-file components for `@hippy/vue` (Vue 2). `@hippy/vue-loader` is a webpack loader
   with no Vite equivalent; the `vue` preset covers render-function and plain-JS entries.

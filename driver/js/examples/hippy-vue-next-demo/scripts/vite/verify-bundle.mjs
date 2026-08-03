@@ -207,6 +207,30 @@ step('stylesheets reach the runtime as parsed rules', () => {
   }
 });
 
+/*
+ * The Tailwind rename runs over the stylesheet and over the finished chunk separately, so the
+ * failure to watch for is one side being renamed and the other not: the runtime would then match
+ * nothing and every node would render unstyled, silently.
+ */
+step('every class selector is spelled the way the code spells it', () => {
+  const rules = engine.run('(0,eval)("this").__hippyRecordedStyles || []', 'check');
+  const selectors = [...new Set(rules.flatMap(rule => rule.selectors ?? []))];
+  const code = fs.readFileSync(indexPath, 'utf8');
+
+  const escaped = selectors.filter(selector => selector.includes('\\'));
+  if (escaped.length) {
+    throw new Error(`selectors kept a CSS escape no engine accepts in a class: ${escaped.join(', ')}`);
+  }
+
+  // Plain single-class selectors only: anything scoped, descendant or id-based is not a bare class.
+  const missing = selectors
+    .filter(selector => /^\.[A-Za-z0-9_-]+$/.test(selector))
+    .filter(selector => !code.includes(selector.slice(1)));
+  if (missing.length) {
+    throw new Error(`selectors match no class anywhere in the bundle: ${missing.join(', ')}`);
+  }
+});
+
 step('business bundle registers the app', () => {
   const names = engine.run('Object.keys(__GLOBAL__.appRegister)', 'check');
   if (!names.includes('Demo')) {

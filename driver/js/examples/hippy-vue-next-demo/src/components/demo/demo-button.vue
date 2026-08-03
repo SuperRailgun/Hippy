@@ -24,6 +24,11 @@
       src="https://user-images.githubusercontent.com/12878546/148737148-d0b227cb-69c8-4b21-bf92-739fb0c3f3aa.png"
       class="button-demo-1-image"
     >
+    <!-- Tailwind, including the bracketed and variant spellings that are not valid class names
+         on a device until `weapp-tailwindcss` has renamed them on both sides of the bundle. -->
+    <div class="flex flex-row items-center justify-center w-[220px] h-[40px] mt-[20px] rounded border border-solid border-[#40b883]">
+      <span class="text-sm text-[#40b883]">Tailwind</span>
+    </div>
   </div>
 </template>
 

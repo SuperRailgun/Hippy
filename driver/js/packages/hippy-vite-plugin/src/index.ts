@@ -67,6 +67,8 @@ export {
   hippyRemoveImportant,
 } from './postcss/index.ts';
 export type { HippyPostcssOptions } from './postcss/index.ts';
+export { hippyTailwindPreset, hippyTailwindUtilities } from './tailwind-preset.ts';
+export type { HippyTailwindPresetOptions } from './tailwind-preset.ts';
 export { hippyDynamicImport, writeChunkEntry } from './plugins/dynamic-import.ts';
 export { hippyPrelude } from './plugins/prelude.ts';
 export { hippyUnicodeEscape } from './plugins/unicode-escape.ts';

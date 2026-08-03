@@ -131,6 +131,32 @@ describe('expanding the shorthands native cannot read', () => {
     const css = await run('.a { border: inherit; }');
     assert.match(css, /border: inherit/);
   });
+
+  /*
+   * Tailwind builds its spacing out of `calc()`. Splitting a value on every space tears the call
+   * apart -- `padding: calc(0.25rem * 2)` became `padding-top: calc(0.25rem;` -- so the split has
+   * to track parenthesis depth.
+   */
+  it('does not tear a calc() apart', async () => {
+    const css = await run('.a { padding: calc(0.25rem * 2) 1px; }');
+
+    assert.match(css, /padding-top: calc\(0\.25rem \* 2\)/);
+    assert.match(css, /padding-right: 1px/);
+    assert.doesNotMatch(css, /calc\(0\.25rem;/);
+  });
+
+  it('keeps a space-separated colour function in one piece', async () => {
+    const css = await run('.a { border: 1px solid rgb(0 0 0 / 50%); }');
+
+    assert.match(css, /border-width: 1px/);
+    assert.match(css, /border-color: rgb\(0 0 0 \/ 50%\)/);
+  });
+
+  it('reads a transform whose argument is itself a call', () => {
+    assert.deepEqual(expandTransform('translate(calc(1px + 2px), 3px)'), {
+      transform: 'translateX(calc(1px + 2px)) translateY(3px)',
+    });
+  });
 });
 
 describe('the rest of the Hippy PostCSS chain', () => {

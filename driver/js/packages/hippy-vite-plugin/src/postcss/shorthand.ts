@@ -57,14 +57,89 @@ function isLength(value: string): boolean {
   return LENGTH_RE.test(value);
 }
 
-/** Collapse the whitespace inside `rgb( 0, 0 , 0 )` and `url( … )` so a split on spaces is safe. */
-function normalizeFunctions(value: string): string {
-  return value.replace(/(?:rgba?|hsla?|url|var)\([^()]*\)/gi, match => match.replace(/\s+/g, ''));
+/**
+ * Split on whitespace that is not inside parentheses or a string.
+ *
+ * A naive split on spaces tears `calc(0.25rem * 2)` and `rgb(0 0 0 / 50%)` into pieces that mean
+ * nothing, which is how a padding turns into `padding-top: calc(0.25rem;` — so depth is tracked
+ * rather than the few known functions being special-cased.
+ */
+function splitValues(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let current = '';
+
+  for (const char of value) {
+    if (quote) {
+      current += char;
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === '\'') {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+
+    if (depth === 0 && /\s/.test(char)) {
+      if (current) parts.push(current);
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+
+  if (current) parts.push(current);
+  return parts;
 }
 
-/** Split on whitespace that is not inside parentheses. */
-function splitValues(value: string): string[] {
-  return normalizeFunctions(value).split(/\s+/).filter(Boolean);
+/** Split a function's arguments on the commas that are not nested inside another call. */
+function splitArguments(args: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+
+  for (const char of args) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (char === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+
+  const last = current.trim();
+  if (last) parts.push(last);
+  return parts.filter(Boolean);
+}
+
+/** Read `name(...)` calls off the front of a value, honouring nested parentheses. */
+function readFunctions(value: string): { name: string; args: string }[] {
+  const calls: { name: string; args: string }[] = [];
+  const nameRe = /([\w-]+)\s*\(/g;
+
+  let match = nameRe.exec(value);
+  while (match) {
+    let depth = 1;
+    let index = nameRe.lastIndex;
+    while (index < value.length && depth > 0) {
+      if (value[index] === '(') depth += 1;
+      else if (value[index] === ')') depth -= 1;
+      index += 1;
+    }
+    if (depth !== 0) break;
+
+    calls.push({ name: match[1]!, args: value.slice(nameRe.lastIndex, index - 1) });
+    nameRe.lastIndex = index;
+    match = nameRe.exec(value);
+  }
+
+  return calls;
 }
 
 function stripImportant(value: string): string {
@@ -196,7 +271,6 @@ export function expandBackgroundPosition(value: string): Expansion | null {
 
 /* ---------------------------------------------------------------------- transform */
 
-const TRANSFORM_FN_RE = /(\w+)\s*\(([^)]*)\)/g;
 const TRANSFORM_AXIS_RE = /X|Y|Z|3d/;
 
 /**
@@ -209,26 +283,17 @@ export function expandTransform(value: string): Expansion | null {
   if (/^(?:inherit|initial|unset|none)$/i.test(value.trim())) return null;
 
   const parts: string[] = [];
-  let match = TRANSFORM_FN_RE.exec(value);
-  if (!match) {
-    TRANSFORM_FN_RE.lastIndex = 0;
-    return null;
-  }
-
-  while (match) {
-    const [, name, args] = match;
-    const values = (args ?? '').split(',').map(arg => arg.trim()).filter(Boolean);
+  for (const { name, args } of readFunctions(value)) {
+    const values = splitArguments(args);
 
     if (values.length <= 1) {
       parts.push(`${name}(${values[0] ?? ''})`);
     } else if (values.length <= 3) {
       // `rotate3d(x, y, z, angle)` has no native equivalent, so four values are dropped.
-      const base = (name ?? '').replace(TRANSFORM_AXIS_RE, '');
+      const base = name.replace(TRANSFORM_AXIS_RE, '');
       const axes = ['X', 'Y', 'Z'];
       values.forEach((axisValue, index) => parts.push(`${base}${axes[index]}(${axisValue})`));
     }
-
-    match = TRANSFORM_FN_RE.exec(value);
   }
 
   return parts.length ? { transform: parts.join(' ') } : null;

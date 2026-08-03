@@ -326,6 +326,17 @@ try {
     styles.length > 0 && styles.some(rule => rule?.selectors?.length && rule?.declarations?.length),
     `${styles.length} rules`);
 
+  // The Tailwind rename runs over the stylesheet and over the finished chunk separately; one side
+  // renamed without the other leaves the runtime matching nothing, silently.
+  const selectors = [...new Set(styles.flatMap(rule => rule.selectors ?? []))];
+  const escaped = selectors.filter(selector => selector.includes('\\'));
+  const missing = selectors
+    .filter(selector => /^\.[A-Za-z0-9_-]+$/.test(selector))
+    .filter(selector => !servedEntry.includes(selector.slice(1)));
+  step('every class selector is spelled the way the code spells it',
+    escaped.length === 0 && missing.length === 0,
+    [...escaped, ...missing].join(', ') || `${selectors.length} selectors`);
+
   // --- HMR -----------------------------------------------------------------
   // Bundled-dev mode ships Vite's own client inside the entry chunk. After connect it speaks
   // `bundled-dev-update` and either patches in place or asks DevMenu to reload.

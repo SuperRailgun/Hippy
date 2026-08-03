@@ -21,8 +21,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hippy, HIPPY_VUE_COMPILER_OPTIONS } from '@hippy/vite-plugin';
+import { hippy, hippyPostcssPlugins, HIPPY_VUE_COMPILER_OPTIONS } from '@hippy/vite-plugin';
 import vue from '@vitejs/plugin-vue';
+import tailwindcss from 'tailwindcss';
 import { defineConfig } from 'vite';
 
 const demoDir = path.dirname(fileURLToPath(import.meta.url));
@@ -90,6 +91,15 @@ export default defineConfig({
   define: {
     __VUE_PROD_DEVTOOLS__: false,
   },
+  css: {
+    postcss: {
+      // Tailwind first, then the chain that makes its output legible to the runtime: a placeholder
+      // for its empty variables, then flattening, colour rewriting, `!important` removal and
+      // shorthand expansion. See `hippyPostcssPlugins` for why the order is what it is.
+      plugins: [tailwindcss({ config: path.resolve(demoDir, 'tailwind.config.cjs') }),
+        ...(await hippyPostcssPlugins())],
+    },
+  },
   plugins: [
     vue({
       // Hippy nodes have no `innerHTML`, and bare text cannot be rendered outside a text element.
@@ -100,6 +110,9 @@ export default defineConfig({
       entry: 'src/main-native.ts',
       // Development registers this name so native can start the app before the entry has loaded.
       bundleName: 'Demo',
+      // Tailwind's class names are not classes any engine outside a browser accepts; this renames
+      // them on both sides of the bundle through `weapp-tailwindcss`.
+      tailwind: true,
       build: {
         platforms: ['android', 'ios', 'ohos'],
       },

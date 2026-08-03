@@ -9,6 +9,7 @@ import {
 
 import App from './app.vue';
 import { createRouter } from './routes';
+import './tailwind.css';
 import { setGlobalInitProps } from './util';
 
 global.Hippy.on('uncaughtException', (err) => {

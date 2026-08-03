@@ -38,6 +38,7 @@ export interface PostcssDeclaration {
 }
 
 export interface PostcssRule {
+  selector?: string;
   walkDecls: (callback: (declaration: PostcssDeclaration) => void) => void;
 }
 
