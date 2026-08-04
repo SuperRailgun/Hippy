@@ -81,6 +81,49 @@ function unwrapInlineCss(code: string): string {
 }
 
 /**
+ * Stand-in for the `px` unit while the stylesheet goes through the parser.
+ *
+ * `@hippy/vue-next-style-parser` strips the unit off a length it recognises — `width: 220px`
+ * arrives at native as the number `220`. That is a lossy step this side of the device, and it
+ * takes the screen-scaling hook with it: `styleOptions.beforeLoadStyle` is handed the declaration
+ * before the runtime drops the unit itself, so a project that scales `px` against the window width
+ * tests for a *string* ending in `px`. Once the build has turned it into a number that test never
+ * fires and the whole adaptation is silently skipped.
+ *
+ * So the unit is hidden from the parser and put back afterwards. Nothing is lost by shipping the
+ * string: with no hook installed the runtime does the same `parseFloat` the parser would have.
+ */
+const PX_MARKER = '__hippypx__';
+/** Only a unit directly after a digit: `220px`, not the `px` inside `220rpx` or `a-2px.png`. */
+const PX_UNIT_RE = /(?<=\d)px(?![\w-])/g;
+const URL_RE = /url\([^)]*\)/g;
+
+/** Hide every `px` unit outside a `url(...)`, which can hold one as part of a filename. */
+function hidePxUnits(css: string): string {
+  const urls: string[] = [];
+  const withoutUrls = css.replace(URL_RE, (match) => {
+    urls.push(match);
+    return `__hippyurl${urls.length - 1}__`;
+  });
+
+  return withoutUrls
+    .replace(PX_UNIT_RE, PX_MARKER)
+    .replace(/__hippyurl(\d+)__/g, (_match, index: string) => urls[Number(index)]!);
+}
+
+/** Put the units back, wherever the parser left them: a string, a transform list, an offset pair. */
+function restorePxUnits(value: unknown): unknown {
+  if (typeof value === 'string') return value.split(PX_MARKER).join('px');
+  if (Array.isArray(value)) return value.map(restorePxUnits);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, restorePxUnits(item)]),
+    );
+  }
+  return value;
+}
+
+/**
  * Compile CSS into the rule array `@hippy/vue`'s style matcher expects.
  *
  * The parser is `@hippy/vue-next-style-parser`, the same one the runtime uses, so selector and
@@ -88,9 +131,13 @@ function unwrapInlineCss(code: string): string {
  */
 export function compileHippyStyle(
   css: string,
-  { parseCSS, translateColor, hash }: StyleParser & { hash: string },
+  { parseCSS, translateColor, hash, preservePx = true }: StyleParser & {
+    hash: string;
+    /** Keep `px` a unit rather than letting the parser resolve it. See {@link PX_MARKER}. */
+    preservePx?: boolean;
+  },
 ): string {
-  const parsed = parseCSS(css, { source: hash });
+  const parsed = parseCSS(preservePx ? hidePxUnits(css) : css, { source: hash });
 
   const rules = parsed.stylesheet.rules
     .filter(rule => rule.type === 'rule')
@@ -101,7 +148,7 @@ export function compileHippyStyle(
         // Comments and at-rules carry nothing the matcher can use.
         .filter(declaration => declaration.type === 'declaration')
         .map((declaration) => {
-          let value = declaration.value;
+          let value = preservePx ? restorePxUnits(declaration.value) : declaration.value;
           const property = declaration.property?.toLowerCase() ?? '';
 
           if (property.includes('color') && typeof value === 'string') {
@@ -270,7 +317,11 @@ export function hippyCss(options: HippyCssOptions = {}): Plugin[] {
       const css = unwrapInlineCss(code);
       const source = options.transformCss ? await options.transformCss(css, id) : css;
       const hash = hippyStyleHash(source);
-      const ast = compileHippyStyle(source, { ...parser, hash });
+      const ast = compileHippyStyle(source, {
+        ...parser,
+        hash,
+        preservePx: options.preservePx !== false,
+      });
 
       const previous = hashes.get(id);
       hashes.set(id, hash);

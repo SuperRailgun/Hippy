@@ -203,8 +203,28 @@ failure worth catching is one side being renamed and the other not: the runtime 
 nothing and every node would render unstyled, without an error.
 
 Parsing uses `@hippy/vue-next-style-parser` — the same parser the runtime uses — so build and
-runtime cannot disagree about a selector or a colour. Note that this parser resolves `px` at build
-time (`width: 100px` becomes `100`).
+runtime cannot disagree about a selector or a colour.
+
+#### `px` survives the build
+
+The parser resolves `px` itself: `width: 100px` would become the number `100`. That is lossy on
+this side of the device, and it takes the screen-scaling hook with it. `styleOptions.beforeLoadStyle`
+is handed each declaration *before* the runtime drops the unit, which is where a project scales
+`px` against the window width — and such a hook tests for a **string** ending in `px`:
+
+```ts
+const scaled = typeof value === 'string' && /px$/.test(value)
+  ? (parseFloat(value) / baseWidth) * Native.Dimensions.screen.width
+  : value;
+```
+
+Once the build has turned it into a number that test never fires and the adaptation is skipped
+without an error. So the unit is hidden from the parser and put back afterwards. Nothing is lost
+by shipping the string: with no hook installed the runtime does the same `parseFloat` the parser
+would have. `rpx` was already left alone, and a `px` inside a `url(...)` filename is not touched.
+
+Pass `css: { preservePx: false }` for the old build-time behaviour. `rem` is a separate matter —
+it reaches the runtime as a string either way, and only a `beforeLoadStyle` hook resolves it.
 
 ### Child bundles and splitting
 
@@ -327,7 +347,7 @@ wired on neither path yet.
 | `bundleName` | `index.bundle` in dev | otherwise `index.<platform>.js` |
 | `base` | `''` | URL prefix for hosted child bundles |
 | `prelude` | from preset | polyfills imported before the entry |
-| `css` | from preset | `true`, `false`, or `{ filter, transformCss }` |
+| `css` | from preset | `true`, `false`, or `{ filter, transformCss, preservePx }` |
 | `tailwind` | `false` | `true`, or `{ context, jsAstTool }`; see above |
 | `postcss` | — | passed through to Vite |
 | `plugins` | `[]` | extra Vite plugins |

@@ -208,6 +208,27 @@ step('stylesheets reach the runtime as parsed rules', () => {
 });
 
 /*
+ * `styleOptions.beforeLoadStyle` is handed a declaration before the runtime drops the unit itself,
+ * which is where a project scales `px` against the window width — and that hook tests for a string
+ * ending in `px`. Resolving the unit at build time would skip the adaptation with no error.
+ */
+step('lengths keep their px unit, so a runtime hook can still scale them', () => {
+  const rules = engine.run('(0,eval)("this").__hippyRecordedStyles || []', 'check');
+  const declarations = rules.flatMap(rule => rule.declarations ?? []);
+
+  const withUnit = declarations.filter(d => typeof d.value === 'string' && /^-?[\d.]+px$/.test(d.value));
+  if (!withUnit.length) throw new Error('every length was resolved to a number at build time');
+
+  // Zero is the one length with nothing to scale, and a stylesheet writes it without a unit.
+  const resolved = declarations.filter(d => /^(?:width|height|margin|padding)/i.test(d.property ?? '')
+    && typeof d.value === 'number' && d.value !== 0);
+  if (resolved.length) {
+    const sample = resolved.slice(0, 3).map(d => `${d.property}: ${d.value}`).join(', ');
+    throw new Error(`lengths reached native as bare numbers: ${sample}`);
+  }
+});
+
+/*
  * The Tailwind rename runs over the stylesheet and over the finished chunk separately, so the
  * failure to watch for is one side being renamed and the other not: the runtime would then match
  * nothing and every node would render unstyled, silently.

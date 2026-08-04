@@ -36,11 +36,18 @@ import {
 interface CompiledDeclaration { type: string; property: string; value: unknown }
 interface CompiledRule { hash: string; selectors: string[]; declarations: CompiledDeclaration[] }
 
-const compile = (css: string): CompiledRule[] => JSON.parse(compileHippyStyle(css, {
-  parseCSS,
-  translateColor,
-  hash: hippyStyleHash(css),
-})) as CompiledRule[];
+const compile = (css: string, preservePx = true): CompiledRule[] => JSON.parse(
+  compileHippyStyle(css, {
+    parseCSS,
+    translateColor,
+    hash: hippyStyleHash(css),
+    preservePx,
+  }),
+) as CompiledRule[];
+
+/** Read one declaration out of a single-rule stylesheet. */
+const valueOf = (css: string, property: string, preservePx = true): unknown => compile(css, preservePx)[0]!
+  .declarations.find(declaration => declaration.property === property)?.value;
 
 test('compiles selectors and declarations into the runtime rule shape', () => {
   const [rule] = compile('.box { width: 100px; flex-direction: row; }');
@@ -48,10 +55,45 @@ test('compiles selectors and declarations into the runtime rule shape', () => {
   assert.deepEqual(rule.selectors, ['.box']);
   assert.deepEqual(
     rule.declarations.map(d => [d.property, d.value]),
-    // Properties are camelised, and `@hippy/vue-next-style-parser` resolves px at build time
-    // rather than shipping the unit to the runtime.
-    [['width', 100], ['flexDirection', 'row']],
+    // Properties are camelised. The unit survives: see the px tests below.
+    [['width', '100px'], ['flexDirection', 'row']],
   );
+});
+
+/*
+ * The runtime hands a declaration to `styleOptions.beforeLoadStyle` before it drops the unit
+ * itself, which is where a project scales `px` against the window width — and that hook tests for
+ * a string. Resolving the unit here would skip the adaptation with nothing to show for it.
+ */
+describe('the px unit', () => {
+  it('reaches the runtime as a unit, not a number', () => {
+    assert.equal(valueOf('.a { width: 220px; }', 'width'), '220px');
+    assert.equal(valueOf('.a { margin-top: 0.5px; }', 'marginTop'), '0.5px');
+  });
+
+  it('leaves a unitless length alone, since there is nothing to scale', () => {
+    assert.equal(valueOf('.a { width: 220; }', 'width'), 220);
+  });
+
+  it('leaves rpx alone, which the runtime resolves itself', () => {
+    assert.equal(valueOf('.a { width: 220rpx; }', 'width'), '220rpx');
+  });
+
+  it('does not touch a px that is part of a filename', () => {
+    assert.equal(
+      valueOf('.a { background-image: url(https://e.com/a-2px.png); }', 'backgroundImage'),
+      'https://e.com/a-2px.png',
+    );
+  });
+
+  it('keeps the unit inside a transform and a multi-value shorthand', () => {
+    assert.deepEqual(valueOf('.a { transform: translateX(10px); }', 'transform'), [{ translateX: '10px' }]);
+    assert.equal(valueOf('.a { margin: 10px 20px; }', 'margin'), '10px 20px');
+  });
+
+  it('can be resolved at build time for a project that wants the old behaviour', () => {
+    assert.equal(valueOf('.a { width: 220px; }', 'width', false), 220);
+  });
 });
 
 test('translates colours to the integer form native expects', () => {

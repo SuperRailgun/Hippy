@@ -41,6 +41,14 @@ export interface HippyCssOptions {
   filter?: (id: string) => boolean;
   /** Applied to the CSS before it is parsed, e.g. a Tailwind class rewriter. */
   transformCss?: (css: string, id: string) => string | Promise<string>;
+  /**
+   * Ship `width: 220px` as the string `"220px"` rather than the number `220`. Defaults to on.
+   *
+   * The runtime hands a declaration to `styleOptions.beforeLoadStyle` before it drops the unit
+   * itself, which is where a project scales `px` against the window width — and that hook tests
+   * for a string. Resolving the unit at build time skips the adaptation silently.
+   */
+  preservePx?: boolean;
 }
 
 export interface HippySplitOptions {
