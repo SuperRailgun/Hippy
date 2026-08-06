@@ -117,6 +117,11 @@ export async function hippyBuild(
     ...(hippyOptions.tailwind === undefined
       ? {}
       : { tailwind: hippyOptions.tailwind }),
+    // Same reasoning for the polyfills: a device is missing the same things either side of a
+    // release. `build.prelude` still wins, for a project that needs the two to differ.
+    ...(hippyOptions.prelude && hippyOptions.build?.prelude === undefined
+      ? { prelude: hippyOptions.prelude }
+      : {}),
     // Dev-only plugins would fight the library build; everything else the app declared applies.
     plugins: plugins.filter(isBuildPlugin),
     ...(config.build?.sourcemap !== undefined && options.sourcemap === undefined

@@ -42,9 +42,16 @@ export function hippyPrelude({
   entry,
 }: {
   imports: Iterable<string>;
-  entry: string;
+  /**
+   * Absolute path of the entry module.
+   *
+   * A function is accepted for the dev server, where the root is only known once Vite has resolved
+   * its config — after the plugin has been constructed.
+   */
+  entry: string | (() => string);
 }): Plugin {
   const list = [...imports];
+  const entryPath = typeof entry === 'function' ? entry : () => entry;
 
   return {
     name: 'hippy:prelude',
@@ -61,7 +68,7 @@ export function hippyPrelude({
     },
 
     transform(code: string, id: string) {
-      if (!list.length || id.split('?')[0] !== entry) return null;
+      if (!list.length || id.split('?')[0] !== entryPath()) return null;
       const magic = new MagicString(code);
       magic.prepend(`import ${JSON.stringify(VIRTUAL_ID)};\n`);
       return { code: magic.toString(), map: magic.generateMap({ hires: true, source: id }) };

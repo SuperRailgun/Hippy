@@ -21,6 +21,7 @@
 import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { hippyAssertCompiledCss, hippyCss } from '../plugins/css.ts';
+import { hippyPrelude } from '../plugins/prelude.ts';
 import { createTailwindTransforms } from '../plugins/tailwind.ts';
 import type { HippyTailwindOptions } from '../plugins/tailwind.ts';
 import { bundledEntryFileName, hippyBundledDev } from './bundled.ts';
@@ -56,6 +57,11 @@ export interface HippyServeOptions extends ModuleTransformOptions {
    * bundle. Needs `weapp-tailwindcss`; see `plugins/tailwind.ts`.
    */
   tailwind?: boolean | HippyTailwindOptions;
+  /**
+   * Specifiers imported before the entry, for the pieces of the standard library the engines are
+   * missing. Applies to the dev server and, unless `build.prelude` overrides it, to the build.
+   */
+  prelude?: string[];
 }
 
 /**
@@ -148,6 +154,16 @@ export function hippyServe(options: HippyServeOptions): Plugin[] {
   const plugins: Plugin[] = [serve];
   if (useBundledDev) {
     plugins.push(...hippyBundledDev(options));
+  }
+
+  // A device is missing the same pieces of the standard library in development as in a release,
+  // so the polyfills have to be in front of the entry here too.
+  if (options.prelude?.length) {
+    plugins.push(hippyPrelude({
+      imports: options.prelude,
+      // The root is only known once Vite has resolved its config, which is after this call.
+      entry: () => path.resolve(config?.root ?? process.cwd(), options.entry),
+    }));
   }
 
   // The same two CSS passes the production build runs, whichever dev mode is in use.
