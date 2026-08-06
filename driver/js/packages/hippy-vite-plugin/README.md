@@ -367,7 +367,16 @@ wired on neither path yet.
 | `platform` | `android` | overridden by `?platform=` on the bootstrap URL |
 | `bundledDev` | `true` | Vite `experimental.bundledDev`; set `false` for per-module serve |
 | `tailwind` | `false` | rename Tailwind's classes on both sides; needs `weapp-tailwindcss` |
+| `prelude` | `[]` | polyfills imported before the entry, in dev **and** in the build |
 | `build` | — | options passed to `hippyBuild` |
+
+> `bundleName` means two different things. On `hippy()` it is the **app name** native registers
+> (`Hippy.register`), which has to match the app's own `appName`. In `build` it is the **output
+> file name** of the business bundle. Setting the app name in `build` renames the artifact.
+
+`prelude` and `tailwind` are declared on `hippy()` rather than under `build`, since a device is
+missing the same things and spells a class the same way either side of a release. `build.prelude`
+still wins when the two genuinely have to differ.
 
 `createHippyDevServer` only:
 
